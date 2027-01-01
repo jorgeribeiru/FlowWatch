@@ -32,6 +32,33 @@ Para reconciliar, o conjunto de partida reúne os pares do funil de `pagamento`.
 
 Datas completas não garantem medição exaustiva. Ausência de registro não prova ausência de tráfego. Os arquivos por par têm escopo diferente dos totais do portal que incluem chamadas sem par identificado. Nenhum estado permite atribuir causalidade.
 
+## Bloco B · execução e cobertura
+
+`flowwatch.portal.discover(http)` lê o seletor mensal e associa os identificadores de conjuntos aos temas e links HTTPS. `flowwatch.collection.sync(db, ...)` aceita `preview`, `dataset`, `start`, `end` e `recheck_known`. A prévia lê o catálogo e os cabeçalhos. A execução usa o perfil integral, processa um arquivo por vez e registra o estado após cada tentativa por substituição atômica de `coleta/estado.json`. Uma falha posterior mantém as edições já publicadas. O bloqueio de sincronização é exclusivo por banco.
+
+Para funil e chamadas por par, a inspeção do LEIA-ME gera um manifesto temporário. A origem deve corresponder ao endereço oficial canônico da edição. O carregador do Bloco A valida o CSV e publica a revisão. Outros conjuntos passam por verificação de ZIP e CRC e ficam preservados por hash, pendentes de contrato analítico. A confiança na primeira coleta depende do transporte HTTPS e da origem. O SHA-256 local identifica mudanças posteriores.
+
+`flowwatch coverage` e `GET /coverage` usam `flowwatch.collection.coverage`. Recebem os filtros opcionais `dataset`, `start` e `end` inclusivos. A resposta contém `profile`, `checked_at`, `issues` e `rows`. Cada linha representa conjunto e competência.
+
+| Campo | Leitura |
+| --- | --- |
+| `dataset`, `month`, `themes`, `scope` | Identificador oficial, competência, vínculos com os temas do portal e escopo integral. |
+| `listed`, `url`, `last_attempt`, `status`, `reason` | Link anunciado, endereço conhecido e última tentativa. Uma carga local sem tentativa remota pode não ter link anunciado. |
+| `last_success` | Instante UTC da última transferência ou revalidação bem-sucedida. Para edição sem execução remota, data de coleta documentada, se disponível. |
+| `original`, `editions`, `active` | Último original sincronizado, histórico sincronizado por hash e edição efetivamente ativa no DuckDB. A revisão ativa pode ser anterior à última tentativa. |
+| `preserved`, `validated`, `indicators` | Presença local do ZIP, publicação analítica no banco e recursos habilitados pela fonte. A presença é uma sondagem, sem recálculo de hash. |
+| `version`, `dados_ate` | Metadados da edição ativa ou, na ausência dela, do original. Desconhecidos ficam nulos. |
+
+A tentativa registra `validated` para carga validada, `preserved` para original sem análise, `unavailable` para ausência de link e `failed` para falha. Um 404 pode coexistir com `validated=true` quando o histórico local continua utilizável. Os indicadores por fonte não garantem cobertura de um par. A consulta `/catalog/coverage` mantém a semântica de agregação dos dados publicados.
+
+`GET /health` soma as contagens declaradas no catálogo. `verify` confere os arquivos ativos do banco integral, seus hashes SHA-256, os dicionários contra os ZIPs e as contagens. Toda publicação integral confere também as partições ativas herdadas. Essa validação não certifica arquivos ainda sem interpretador nem todas as edições inativas.
+
+### Períodos e preservação dos pareceres
+
+`funnel_coverage` informa `month`, `dados_ate` e `closed`. O mês fecha no último dia civil. No perfil legado sem data, `closed=null` preserva os cálculos anteriores. Para funil parcial, a aplicação mantém as contagens e o motivo, suspende a taxa do período incompleto, as variações, ranking, projeções e hipóteses dependentes do fechamento. Na reconciliação, `funil_parcial` precede as demais classificações. A cobertura das chamadas tem `dados_ate` próprio.
+
+A exportação acrescenta ao nome 20 dígitos hexadecimais do SHA-256 do conteúdo JSON e Markdown, incluindo versões e hashes das fontes. Uma nova edição gera outro par de caminhos. Uma repetição idêntica reutiliza os arquivos. Se o conteúdo existente divergir, a exportação para sem substituí-lo.
+
 ## Ingestão e versões do perfil demo
 
 `flowwatch.ingest.load(data_dir, db)` recebe dois caminhos, o diretório de entrada e o arquivo DuckDB. Retorna a lista ordenada de metadados ativos, também acessível com `flowwatch.ingest.sources(con)`. As chaves são `kind`, `mes`, `versao`, `arquivo`, `sha256`, `bytes`, `linhas`, `cobertura`, `cliente_id` e `servidor_id`. Os dois IDs delimitam o recorte de chamadas. O funil integral deixa esses campos nulos no catálogo.

@@ -1,13 +1,48 @@
 # Sprint 02
 
-Base `origin/main` em `0078dd1`, PR #1 integrado. Branch `feat/s02-dados-integrais`. Plano atualizado em `../FlowWatch_Kit_Sprint_02/FlowWatch_Sprint_02.md`.
+Base `origin/main` em `cc420c2`, [PR #2 integrado](https://github.com/jorgeribeiru/FlowWatch/pull/2) com o histórico dos nove commits e o conteúdo aprovado de `bfdb82c`. [CI pós-merge aprovada](https://github.com/jorgeribeiru/FlowWatch/actions/runs/53212584639). Branch atual `feat/s02-coleta-automatica`. Plano atualizado em `../FlowWatch_Kit_Sprint_02/FlowWatch_Sprint_02.md`.
 
-- Bloco A concluído localmente em 01/01/2027. Aguardar revisão conjunta antes de avançar.
-- Bloco B pendente de revisão de A. F02.10 a F02.12 abrangem descoberta, sincronização incremental e cobertura operacional.
+- Bloco A aprovado e integrado em 01/01/2027.
+- Bloco B implementado para revisão conjunta. A transferência de um ZIP publicado ao vivo continua pendente de disponibilidade na origem.
 - Bloco C pendente. F02.13 deve ampliar o histórico e a cobertura de todo o catálogo por família, com validação da granularidade de cada fonte. O inventário inicial tem 15 conjuntos, dos quais dois estão neste kit. Novos conjuntos devem entrar no inventário conforme descobertos.
 - **F02.14 pendente, última etapa obrigatória da Sprint 02.** Somente após a revisão conjunta dos blocos A, B e C, com entregas reunidas e lacunas documentadas. D1 fará inventário em leitura. D2 aplicará apenas a limpeza aprovada em conjunto, em branch separada, com testes dos dois perfis e possibilidade de reversão. Encerrar antes da F03.2.
 
-## R03 · Rastreabilidade das consultas
+## Bloco B · evidências de 01/01/2027
+
+| Etapa | Commits | Entrega |
+| --- | --- | --- |
+| F02.10 | `9173734` | Descoberta dinâmica das opções mensais, temas, conjuntos e links do portal. |
+| F02.11 | `92b9119`, `109ec86`, `4013596`, `0f08b18` | Integridade herdada, histórico dos pareceres, cliente HTTPS, prévia, sincronização por arquivo e recuperação. |
+| F02.12 | `46112fe`, `0f08b18`, `ab8bc4d` | Fechamento mensal, cobertura via CLI e API, saúde rápida e execução independente no Windows. |
+
+### Verificação direta no portal
+
+O [catálogo oficial](https://dados.openfinancebrasil.org.br/portal-de-dados/arquivos) respondeu HTTP 200. O formulário mensal ofereceu apenas janeiro de 2027, em curso. A consulta direta com o parâmetro de setembro, outubro, novembro e dezembro de 2026 devolveu o mesmo seletor de janeiro. Nenhuma dessas tentativas expôs ZIPs. A página inicial e as visões de pagamentos consultadas remetiam à página de arquivos. Não foi localizada API pública documentada para baixar esses agregados.
+
+O portal apresentou 15 identificadores em 64 associações com temas. A tabela agrupa o inventário pela situação de análise local.
+
+| Situação | Conjuntos anunciados |
+| --- | --- |
+| Contrato do Bloco A | `funil-de-conversao`, `chamadas-entre-instituicoes` |
+| Chamadas e consentimentos pendentes | `chamadas-de-apis`, `consentimentos` |
+| Disponibilidade e resiliência pendentes | `disponibilidade-diaria`, `disponibilidade-nota-do-mes`, `disponibilidade-nota-de-90-dias`, `nota-de-resiliencia` |
+| Tempo e sobrecarga pendentes | `tempo-de-resposta-diario`, `tempo-de-resposta-nota`, `sobrecarga-diaria`, `sobrecarga-nota` |
+| Reporte e qualidade pendentes | `reporte-diario`, `reporte-nota`, `mqd` |
+
+A descoberta levou 1,001 s. A prévia levou 0,858 s e encontrou 0 links, com 73.014.468.608 bytes livres. A sincronização registrou 15 pendências em 0,849 s. Em banco separado, após a recuperação local abaixo, a prévia com `--recheck-known` encontrou quatro endereços registrados e quatro tamanhos desconhecidos. A tentativa efetiva levou 4,938 s e registrou HTTP 404 nos quatro endereços de outubro e novembro. Foram obtidos 0 ZIPs e 0 bytes de novos arquivos. Nenhum mês ausente foi registrado como volume zero.
+
+### Recuperação local e testes offline
+
+- Os quatro ZIPs de 26/12/2026 do kit 02 somam 92.774.338 bytes. A demonstração local com manifesto em banco separado levou 9,534 s. Após os quatro 404, a verificação levou 0,165 s, com fontes intactas e 5.101.906 linhas. O SQL conferiu 898 pares e 32.586 observações diárias. BTG → Nu manteve −6,55 p.p. e BTG → Itaú, +8,83 p.p.
+- A API local temporária respondeu HTTP 200 em saúde e cobertura. As 19 linhas de cobertura incluem as 15 pendências de janeiro e quatro partições históricas validadas com tentativa remota malsucedida. A consulta filtrada para funil de outubro e novembro retornou duas linhas. Servidor encerrado após o ensaio.
+- Com transporte simulado e bytes reais preservados, a prévia, primeira carga, repetição e verificações levaram 9,90 s na execução final. Quatro edições foram reconhecidas na repetição sem duplicação. Falha de rede, retomada, 304, mudança de edição, resposta parcial, esquema alterado, 404 e catálogo vazio foram exercitados offline.
+- O teste de rejeição do primeiro CSV revelou que um DuckDB sem tabelas após rollback impedia nova tentativa. O commit `8b0002d` permite retomar nesse estado e mantém a proteção contra gravar no perfil parcial.
+- Windows PowerShell 5.1 executou o script fora da raiz, registrou saída e terminou com código 0. A ação, o horário e a política IgnoreNew foram construídos em memória. Nenhuma tarefa foi registrada. Veja o [guia operacional](coleta.md).
+- Ruff e formatação aprovados. Suíte local com 158 aprovados em 57,91 s, 134 rápidos, 14 do kit 01 e 10 do kit 02. Nenhuma falha ou pulo. A CI usa apenas testes sem kits.
+
+Para retomar, verifique `git status -sb`, `git fetch origin` e a CI do SHA publicado. Consulte o [contrato](contrato.md), rode a prévia e confira a disponibilidade real antes de novo download. Aguardar revisão do Bloco B. Permanecem pendentes a validação de uma transferência ao vivo, o Bloco C e a F02.14.
+
+## R03 · histórico do Bloco A
 
 Reprodução em `211d95e` com cópias temporárias dos ZIPs e do manifesto. Para Belvo → Dock em outubro e novembro de 2026, corte 500, dois funis e chamadas de novembro geravam o mesmo JSON que a carga com outubro v3 incluído. O teste real falhou antes da correção. A seleção de fontes dependia apenas das datas com registros.
 
@@ -23,13 +58,13 @@ A consulta agregada pelos IDs dos 898 pares de pagamento nos dois funis identifi
 
 Com os dois kits configurados, `uv sync --locked`, Ruff e formatação passaram. A suíte conjunta passou nos 119 testes em 44,30 s, com 96 rápidos, 14 reais do kit 01 e 9 reais do kit 02, sem falhas ou pulos. A recarga e a reconstrução reproduziram as 5.101.906 linhas da edição fixa. As classificações dos 1.121 pares permaneceram iguais. Os 182 pares divergentes somam 6.039.210 de 6.220.864 pedidos da etapa 04a (97,08%). Essa fração mede o volume dos pares, sem quantificar erros de chamada.
 
-### Critérios pendentes para o Bloco B
+### Critérios da revisão do Bloco A atendidos no Bloco B
 
 1. **Fechamento do período.** Distinguir arquivo integral de período fechado. Exibir `dados_ate` e, para um funil parcial até 12/11, suspender comparações, projeções e hipóteses mensais que pressupõem fechamento. Avaliar separadamente as chamadas.
 2. **Histórico dos pareceres.** Identificar as exportações por edição ou conjunto de hashes. Conservar as duas saídas anteriores após revisão da fonte e evitar duplicação na repetição da mesma edição.
 3. **Integridade das partições anteriores.** Conferir hashes de todos os artefatos ativos, inclusive os herdados ao carregar outra fonte. Testar Parquet modificado com a mesma contagem e ausência do ZIP preservado. Manter a verificação completa separada da sondagem rápida de saúde da API.
 
-O Bloco B aguarda revisão conjunta. F02.14 continua como última etapa obrigatória após A, B e C.
+Os três critérios foram implementados e cobertos por regressões. F02.14 continua como última etapa obrigatória após A, B e C.
 
 ## Evidências do Bloco A antes da R03
 
