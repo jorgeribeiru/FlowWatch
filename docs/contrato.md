@@ -25,6 +25,28 @@ O SHA256SUMS e a pasta fontes ficam ao lado de entrada. O hash do CSV é distint
 | `technical` | Disponibilidade, motivo, série diária, meses civis, coortes e janelas de 28 dias. Datas faltantes constam em `missing`. Somente coortes completas permitem comparar com 01 e 02. |
 | `queries` | SQL e parâmetros executados sobre as views ativas. As consultas de funil e chamadas agregam separadamente para evitar multiplicação de contagens. |
 
+## Critérios do parecer
+
+Na revisão R01, a chave `evidence.S` passou a ser condicional, como `T`. Ela exige ao menos um valor comparável de 05, 06 ou 07 na lista `stages`. A ausência de detentores no corte retorna `stages=[]`. Um dado de etapa ausente gera variação nula no JSON (`null`). Duas proporções iguais com bases válidas geram variação numérica zero.
+
+As duas hipóteses atuais seguem critérios exploratórios conservadores. Não são testes de significância nem atribuições causais.
+
+- Para sugerir investigação da cobertura dos registros, o alcance de 05 precisa cair no par e em pelo menos outro detentor elegível. A conversão final precisa subir em ao menos um dos casos de queda de alcance.
+- Para sugerir investigação de canais ou versões, o par precisa estar no corte e a variação de 06 ou 07 precisa ter sinal oposto ao das duas referências na mesma etapa. As referências são o iniciador sem o detentor e os demais iniciadores para o detentor.
+- Na ausência de suporte, `narrative.hypotheses` é uma lista vazia. O parâmetro `cutoff` permanece inalterado. Os números do par e dos grupos continuam disponíveis independentemente do corte.
+
+### Cenário de volume com base zero
+
+R02 preserva as fórmulas e usa `volume.reason` para identificar a restrição. As taxas e variações indefinidas permanecem `null`. A contagem semanal e o ajuste por duração continuam definidos em todas as linhas abaixo.
+
+| 04a inicial | 04a final | Estimativa e diferença | Intensidade e conversão |
+| --- | --- | --- | --- |
+| Zero | Positiva | Indefinidas por falta de taxa inicial | Ambas indefinidas |
+| Positiva | Zero | Ambas zero | Intensidade calculável. `conversion=0` é um resíduo aritmético, sem taxa final observável |
+| Zero | Zero | Indefinidas, mesmo com duas contagens zero | Ambas indefinidas |
+
+Quando a etapa 10 inicial vale zero com 04a positiva, a taxa inicial vale 0% e a estimativa é zero. A variação relativa dessa taxa permanece indefinida.
+
 ## Aplicação
 
 `flowwatch.service.investigate(db, q)` reúne esses blocos, `filters`, nomes, `sources`, `evidence`, `narrative` e `schema_version`. O Markdown é uma renderização desse resultado. A API abre o banco em modo de leitura e usa o mesmo serviço.

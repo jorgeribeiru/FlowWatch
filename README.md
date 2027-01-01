@@ -37,6 +37,19 @@ Todos os comandos aceitam `--db CAMINHO`. Para reconstruir sem apagar a base exi
 - O kit cobre chamadas apenas do BTG para a Nu. Faltam 26 a 30 de setembro na primeira coorte. O Itaú tem funil e fica sem série técnica. Os agregados não permitem concluir causalidade.
 - Para auditar, localize o código da tabela em `evidence`, siga os caminhos em `inputs` e `result`, confira versão e hash em `sources` e consulte `queries` para ver o SQL e os parâmetros. A consulta pressupõe a mesma versão ativa. Veja o [contrato](docs/contrato.md).
 
+### Quando o parecer limita a interpretação
+
+Se nenhum detentor atingir o corte nos dois meses, o ranking mantém o residual e o parecer explica por que não há comparação individual. O corte só muda em uma nova consulta solicitada pelo analista. Uma lista de hipóteses vazia indica evidência insuficiente para as hipóteses avaliadas. A estabilidade de uma etapa exige duas medidas comparáveis.
+
+Se 04a for zero no mês inicial, falta a taxa usada na estimativa. A duração e as contagens semanais continuam disponíveis. Se apenas a base final for zero, a estimativa e a diferença valem zero, e a taxa final continua indefinida. Uma taxa inicial medida de 0% permite estimar normalmente.
+
+Após a carga, reproduza os dois casos da revisão sem substituir os relatórios da demonstração.
+
+```powershell
+uv run flowwatch investigate --client 0bd0b05e-ce18-5105-bbe9-ddf16a79eff9 --server 926e3037-a685-553c-afa3-f7cb46ff8084 --before 2026-10 --after 2026-11 --cutoff 10000 --output-dir .local/revisao-s01
+uv run flowwatch investigate --client 63157678-2559-4c12-a1f8-859a278e408a --server a72a6d4f-79be-5362-afb6-f8d9c9c39cf5 --before 2026-10 --after 2026-11 --cutoff 500 --output-dir .local/revisao-s01
+```
+
 ## API local de leitura
 
 Com a base já carregada, inicie o servidor em um terminal.

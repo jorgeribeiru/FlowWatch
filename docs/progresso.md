@@ -27,8 +27,21 @@ Em `../FlowWatch_Kit_Sprint_01`, o SHA256SUMS identifica os CSVs e o manifesto. 
 - Revisão independente sem bloqueios. Conferência adicional por SQL de 34 pares, um por iniciador com dados nos dois meses, com corte 1.
 - Nenhuma execução remota de CI confirmada. A branch remota foi observada em a08aa3a após um envio de autoria não determinada. Conferir divergência antes de publicar.
 
+## Revisão conjunta da Sprint 01
+
+Base da revisão local e remota em `9f9c266`. Os testes novos reproduziram a referência indevida a S e a estimativa sem taxa inicial antes da correção.
+
+| Correção | Commit | Verificação |
+| --- | --- | --- |
+| R01 | 83b01a0 | Sem hipótese automática quando faltam detentores ou evidências. BTG para Nu com corte de 10.000 preserva o residual sem citar S. |
+| R02 | cfb2d1e | Bases inicial, final e ambas zero. Conferência de CLI, JSON, Markdown e API com quatro casos reais de revisão. |
+
+Passaram 49 testes rápidos e 14 reais. A suíte conjunta passou nos 63 testes, sem pulos. Ruff e formatação aprovados. Para repetir, use o README e mantenha a variável `FLOWWATCH_KIT` definida.
+
+O teste `test_one_pair_per_initiator_at_default_cutoff` seleciona um par por iniciador com o maior mínimo mensal de 04a, depois o maior total e por fim o ID do detentor. Entre os 34 iniciadores, 13 não tinham detentor elegível no corte 500. As referências indevidas a S nesses casos passaram de 13 para zero. Na amostra completa, 7 pareceres mantiveram hipóteses. Os resultados numéricos dos 34 pares permaneceram iguais. Para BTG com Nu e Itaú no corte 500, somente o bloco narrativo mudou nos JSONs.
+
 ## Retomada
 
 Confira `git status -sb`, `git log --oneline main..HEAD` e `git diff --check main`. Reproduza a demonstração e a suíte do README com o kit externo. O núcleo está pronto para revisão de PR. As chamadas cobrem só BTG para Nu e faltam cinco dias para fechar outubro. Atribuição causal continua fora do alcance.
 
-A próxima entrega planejada é F03.2, interpretação de perguntas com papéis explícitos ou esclarecimento de ambiguidade e ferramentas permitidas. Não há provedor de IA, interface web ou infraestrutura provisionada nesta etapa.
+Ponto de parada para revisão conjunta de R01 e R02. As correções foram testadas localmente. A confirmação anterior da CI em 9f9c266 não abrange estes commits. F03.2 ainda não começou.
