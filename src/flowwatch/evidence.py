@@ -23,8 +23,13 @@ VOLUME = (
 CALLS = (
     "Somar por dia e depois por intervalo inclusivo. Válidas = sucessos + erros server. "
     "Falha técnica = erros server / válidas. Comparar válidas e sucessos a 01 e 02 "
-    "apenas na coorte completa."
+    "apenas na coorte completa de um funil fechado."
 )
+
+
+def partial_funnel(r: dict) -> bool:
+    """Pareceres v1 anteriores à coleta não trazem a data de fechamento."""
+    return any(p["closed"] is False for p in r.get("funnel_coverage", []))
 
 
 def evidence(r: dict) -> dict:
@@ -52,17 +57,25 @@ def evidence(r: dict) -> dict:
             "unit": unit,
         }
 
+    partial = partial_funnel(r)
+    formula = (
+        "Contagens por etapa até a data informada. Taxa 10 / 04a só para mês fechado."
+        if partial
+        else FUNNEL
+    )
+    unit = "requisições e frações" if partial else "requisições, frações e p.p."
     for i, (key, scope) in enumerate(SCOPES.items(), 1):
         path = "/comparisons/" + key
-        add(f"F{i}", path, scope, FUNNEL, "requisições, frações e p.p.", [path + "/periods"])
-    add(
-        "R",
-        "/ranking",
-        "Iniciador, por detentor e residual",
-        RANK,
-        "requisições, frações e p.p.",
-        ["/ranking/rows", "/comparisons/initiator/periods"],
-    )
+        add(f"F{i}", path, scope, formula, unit, [path + "/periods"])
+    if not partial:
+        add(
+            "R",
+            "/ranking",
+            "Iniciador, por detentor e residual",
+            RANK,
+            "requisições, frações e p.p.",
+            ["/ranking/rows", "/comparisons/initiator/periods"],
+        )
     if any(row[k] is not None for row in r["stages"] for k in ("05", "06", "07")):
         add(
             "S",
@@ -72,14 +85,15 @@ def evidence(r: dict) -> dict:
             "p.p.",
             ["/stages"],
         )
-    add(
-        "V",
-        "/volume",
-        SCOPES["pair"],
-        VOLUME,
-        "semanas e requisições",
-        ["/comparisons/pair/periods", "/volume/periods"],
-    )
+    if not partial:
+        add(
+            "V",
+            "/volume",
+            SCOPES["pair"],
+            VOLUME,
+            "semanas e requisições",
+            ["/comparisons/pair/periods", "/volume/periods"],
+        )
     if r["technical"]["available"]:
         add(
             "T",
@@ -157,6 +171,17 @@ def _stage_findings(r: dict) -> tuple[list[str], list[str], list[str]]:
 def narrative(r: dict) -> dict:
     f = r["filters"]
     pair = r["comparisons"]["pair"]
+    if partial_funnel(r):
+        return {
+            "question": f"Quais dados estão disponíveis de {r['client_name']} para {r['server_name']} entre {f['before']} e {f['after']}?",
+            "finding": f"{pair['reason']} A comparação mensal, o ranking e as projeções dependem do fechamento do funil.",
+            "counterevidence": [
+                "As chamadas têm cobertura própria. Datas ausentes não representam volume zero."
+            ],
+            "hypotheses": [],
+            "next_check": "Repetir a consulta após a publicação do funil até o último dia do mês.",
+            "limitations": ["As contagens parciais podem mudar em edições posteriores."],
+        }
     delta = pair["delta_pp"]
     contrary, hypotheses, checks = _stage_findings(r)
     if r["technical"]["available"]:

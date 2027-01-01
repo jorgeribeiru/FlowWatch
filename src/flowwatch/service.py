@@ -90,6 +90,7 @@ def _call_coverage(result: dict, active: list[dict]) -> list[dict]:
                 start=min(dates),
                 end=max(dates),
                 status=status,
+                dados_ate=source.get("dados_ate") if source else None,
                 source=source["arquivo"] if status in ("observed", "no_records") else None,
                 version=source["versao"] if source else None,
                 sha256=source["sha256"] if source else None,
@@ -103,9 +104,9 @@ def _call_coverage(result: dict, active: list[dict]) -> list[dict]:
 def investigate(db: Path, q: Query) -> dict:
     validate(q)
     with connect(db) as con:
-        result = analyze(con, q)
         scope = profile(con)
         active = sources(con)
+        result = analyze(con, q, active=active)
         coverage = _call_coverage(result, active)
         result["technical"]["coverage"] = coverage
         consulted = {row["source"] for row in coverage if row["source"]}

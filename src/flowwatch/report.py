@@ -2,7 +2,7 @@
 
 from html import escape
 
-from .evidence import SCOPES
+from .evidence import SCOPES, partial_funnel
 
 
 def number(value, digits=2):
@@ -76,6 +76,28 @@ def _comparisons(r):
             for k in ("pair", "without_server", "others_to_server")
         ],
     )
+
+
+def _funnel(r):
+    coverage = r.get("funnel_coverage", [])
+    lines = []
+    if any(p["dados_ate"] for p in coverage):
+        states = {True: "Fechado", False: "Parcial", None: "Data não informada"}
+        lines += ["## Cobertura do funil", ""]
+        lines += table(
+            ["Mês", "Dados até", "Situação"],
+            [[p["month"], p["dados_ate"], states[p["closed"]]] for p in coverage],
+        )
+    if partial_funnel(r):
+        lines += ["### Contagens disponíveis do par [F1]", ""]
+        return lines + table(
+            ["Mês", "Pedidos válidos (04a)", "Consentimentos (10)"],
+            [
+                [p["month"], counts["n"], counts["y"]]
+                for p, counts in zip(coverage, r["comparisons"]["pair"]["periods"], strict=True)
+            ],
+        )
+    return lines + _comparisons(r) + _ranking(r) + _volume(r["volume"])
 
 
 def _ranking(r):
@@ -178,9 +200,13 @@ def _coverage(rows):
         if row["status"] == "out_of_scope":
             source += " (recorte excluído)"
         period = row["start"] + " a " + row["end"]
-        body.append([period, statuses[row["status"]], source, row["observed_days"]])
+        body.append(
+            [period, statuses[row["status"]], source, row["observed_days"], row.get("dados_ate")]
+        )
     lines = ["### Cobertura das chamadas", ""]
-    lines += table(["Período consultado", "Situação", "Edição", "Dias com registro"], body)
+    lines += table(
+        ["Período consultado", "Situação", "Edição", "Dias com registro", "Dados até"], body
+    )
     zero = [day for row in rows for day in row["zero_valid_dates"]]
     if zero:
         lines += ["Zero chamadas válidas em " + ", ".join(zero) + ". Esses dias têm registro.", ""]
@@ -239,9 +265,7 @@ def markdown(r: dict) -> str:
         "",
         n["finding"],
         "",
-        *_comparisons(r),
-        *_ranking(r),
-        *_volume(r["volume"]),
+        *_funnel(r),
         *_technical(r["technical"]),
     ]
     for key, title in [
@@ -251,7 +275,10 @@ def markdown(r: dict) -> str:
     ]:
         items = ["- " + item for item in n[key]]
         if key == "hypotheses" and not items:
-            items = ["Não há evidência suficiente para formular uma hipótese sobre o par."]
+            if partial_funnel(r):
+                items = ["A análise de hipóteses aguarda o fechamento do funil."]
+            else:
+                items = ["Não há evidência suficiente para formular uma hipótese sobre o par."]
         lines += [f"## {title}", "", *items, ""]
     lines += [
         "## Próxima verificação",
