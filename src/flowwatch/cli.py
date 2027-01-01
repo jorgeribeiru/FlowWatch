@@ -7,12 +7,11 @@ from pathlib import Path
 
 import duckdb
 
-from .contracts import Query
+from .contracts import DEFAULT_DB, Query
 from .ingest import load
 from .report import markdown
 from .service import investigate, verify
 
-DEFAULT_DB = Path(".local/flowwatch.duckdb")
 # Apenas filtros da demonstração. O motor não conhece as instituições do kit.
 DEMO_CLIENT = "0bd0b05e-ce18-5105-bbe9-ddf16a79eff9"
 DEMO_SERVERS = ("926e3037-a685-553c-afa3-f7cb46ff8084", "9c721898-9ce0-50f1-bf85-05075557850b")

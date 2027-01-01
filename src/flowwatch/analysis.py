@@ -7,7 +7,7 @@ from math import fsum, isclose
 
 from duckdb import DuckDBPyConnection
 
-from .contracts import Query
+from .contracts import MissingCoverage, Query
 
 GROUPS = ("pair", "initiator", "without_server", "others_to_server", "ecosystem", "without_pair")
 REACH = ("05", "06", "07")
@@ -98,7 +98,7 @@ def _populations(con, query: dict, q: Query) -> tuple[dict, dict, dict]:
         populations[group, partner, month][step] = count
     for month in months:
         if not populations["pair", None, month]:
-            raise ValueError(f"Sem cobertura do funil de pagamento para o par em {month}.")
+            raise MissingCoverage(f"Sem cobertura do funil de pagamento para o par em {month}.")
     if any(not {"04a", "10"} <= steps.keys() for steps in populations.values()):
         raise ValueError("Cobertura incompleta das etapas 04a e 10.")
     comparisons = {

@@ -2,7 +2,14 @@
 
 from dataclasses import dataclass
 from datetime import date
+from pathlib import Path
 from uuid import UUID
+
+DEFAULT_DB = Path(".local/flowwatch.duckdb")
+
+
+class MissingCoverage(ValueError):
+    """Não há observação do par para ao menos um período solicitado."""
 
 
 @dataclass(frozen=True)
