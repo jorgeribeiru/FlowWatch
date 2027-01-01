@@ -7,6 +7,7 @@ import httpx
 import pytest
 
 from flowwatch.api import create_app
+from flowwatch.catalog import RESOURCES
 from flowwatch.cli import export, main
 from flowwatch.contracts import Query
 from flowwatch.ingest import load
@@ -85,6 +86,25 @@ async def test_missing_database(tmp_path):
     assert not path.exists()
 
 
+async def test_catalog_interfaces(local_case, capsys):
+    db, q = local_case
+    params = dict(start=q.after, end=q.after, client=q.client, server=q.server)
+    args = ["--db", str(db), *(s for k, v in params.items() for s in ("--" + k, v))]
+    async with client(db) as api:
+        for resource in RESOURCES:
+            assert main(["catalog", resource, *args]) == 0
+            cli = json.loads(capsys.readouterr().out)
+            response = await api.get("/catalog/" + resource, params=params)
+            assert response.status_code == 200 and response.json() == cli
+            assert cli["profile"] == "demo" and cli["filters"] == params and cli["rows"]
+        assert main(["catalog", "volumes", *args, "--flow", "pagamento"]) == 1
+        assert "incompatíveis" in capsys.readouterr().err
+        assert main(["catalog", "months", *args, "--profile", "integral"]) == 1
+        assert "perfil" in capsys.readouterr().err
+        for route in ("volumes?flow=pagamento", "months?extra=x", "other"):
+            assert (await api.get("/catalog/" + route)).status_code == 422
+
+
 async def test_cli_and_api_agree(local_case):
     db, query = local_case
     payload = Path(export(db, query, db.parent)["json"]).read_text(encoding="utf8")
@@ -146,9 +166,21 @@ async def test_demo_parity(tmp_path, capsys):
             assert response.json() == cli
             md = Path(files["md"]).read_text(encoding="utf-8")
             assert cli["technical"]["available"] == (i == 0)
+            september, october, november = cli["technical"]["coverage"]
+            assert september["status"] == "missing_file" and september["sha256"] is None
+            assert (september["start"], september["end"]) == ("2026-09-26", "2026-09-30")
+            assert "2026-09-26 a 2026-09-30 | Arquivo ausente" in md
+            assert (october["version"], november["version"]) == (3, 7)
             if i == 0:
+                assert october["status"] == november["status"] == "observed"
+                assert cli["evidence"]["T"]["sources"] == [october["source"], november["source"]]
                 assert "2026-09-26" in md and "0,126%" in md
                 assert "não aumentou" in md
             else:
+                assert october["status"] == november["status"] == "out_of_scope"
+                assert october["source"] is november["source"] is None
+                assert "T" not in cli["evidence"] and "[T]" not in md
+                assert all(s["kind"] == "funil" for s in cli["sources"])
+                assert md.count("Par fora do recorte") == 2
                 assert "Sem dados técnicos" in md
                 assert "0,126%" not in md and "recorte_btg_nu" not in md

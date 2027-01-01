@@ -2,14 +2,34 @@
 
 Investigue a conversão de consentimentos de pagamentos com redirecionamento. Compare dois meses, identifique quais detentores mais contribuíram para a variação e confira as evidências no mesmo relatório. Estudo independente com [dados públicos do Open Finance Brasil](https://dados.openfinancebrasil.org.br/portal-de-dados/arquivos) preservados em 26/12/2026.
 
-## Demonstração local
+## Instalação e demonstração integral
 
 Use [uv](https://docs.astral.sh/uv/) e Python 3.12. O uv instala o interpretador e as dependências se necessário. Depois da instalação, as análises são locais, sem credenciais ou acesso ao portal.
 
-Extraia o kit da Sprint 01 ao lado do clone. A raiz do kit deve conter `entrada/`, `fontes/` e `SHA256SUMS.txt`. Somente os testes de aceite usam `referencia/`. Os dados e relatórios ficam fora do Git.
+Na raiz do clone, instale o ambiente e indique a pasta que contém `manifesto.csv` e `originais/` do kit 02. Esses são os únicos insumos da carga integral. O perfil `integral` inclui todos os fluxos e bases dos quatro ZIPs de outubro e novembro de 2026. A data informada abaixo é a da coleta documentada para este kit.
 
 ```powershell
 uv sync --locked
+$kit = (Resolve-Path ../FlowWatch_Kit_Sprint_02).Path
+uv run --locked flowwatch demo --profile integral --data-dir $kit --collected-at 2026-12-26
+uv run --locked flowwatch verify --profile integral
+```
+
+O comando `demo` carrega, verifica e grava os pareceres BTG → Nu e BTG → Itaú com corte 500 em `.local/reports/`. Os arquivos com prefixo `integral_` correspondem ao banco `.local/integral.duckdb`. Mantenha a pasta `.files` adjacente ao banco, pois contém os originais, dicionários e Parquets locais. A carga inicial usa espaço temporário adicional para um CSV de cada vez.
+
+Para retomar, repita a carga. Se uma edição falhar, consulte `quarentena/` dentro de `.files`, confira o manifesto e a origem e tente novamente com a fonte íntegra. Para reconstruir separadamente, escolha um caminho novo.
+
+```powershell
+uv run --locked flowwatch load --profile integral --data-dir $kit --collected-at 2026-12-26
+uv run --locked flowwatch load --profile integral --data-dir $kit --collected-at 2026-12-26 --db .local/outra.duckdb
+uv run --locked flowwatch verify --profile integral --db .local/outra.duckdb
+```
+
+### Demonstração parcial da Sprint 01
+
+O perfil padrão `demo` mantém o banco `.local/flowwatch.duckdb`. Cada banco aceita um único perfil, inclusive ao usar `--db`. Extraia o kit 01 ao lado do clone com `entrada/`, `fontes/` e `SHA256SUMS.txt`. Apenas os testes usam `referencia/` e os controles do kit 02.
+
+```powershell
 uv run flowwatch demo --data-dir ../FlowWatch_Kit_Sprint_01/entrada
 ```
 
@@ -27,17 +47,37 @@ uv run flowwatch investigate --client $btg --server $nu --before 2026-10 --after
 uv run flowwatch investigate --client $btg --server $itau --before 2026-10 --after 2026-11 --cutoff 100
 ```
 
-Todos os comandos aceitam `--db CAMINHO`. Para reconstruir sem apagar a base existente, use `demo` com um caminho novo. O padrão é `.local/flowwatch.duckdb`. A carga valida o SHA-256 do manifesto e de cada CSV. O comando `verify` compara catálogo e contagens ativas e confere a relação entre 10 e 04a. Uma versão nova com erro reverte o lote. Reimportar uma edição antiga preserva a edição mais alta aprovada por conjunto e mês.
+O perfil parcial confere os hashes do manifesto e dos CSVs. O integral compara os ZIPs com o manifesto e verifica os dicionários. Em ambos, `verify` compara catálogo e contagens ativas e confere a relação entre 10 e 04a em pagamentos. Uma versão nova com erro reverte o lote. Reimportar uma edição antiga preserva a edição mais alta aprovada por conjunto e mês.
+
+### Consultar o perfil integral
+
+Use os IDs definidos acima. Os filtros por mês são inclusivos. Para reconciliar, escolha um único mês do funil. A coorte pode incluir dias do mês anterior.
+
+```powershell
+uv run flowwatch catalog months --profile integral
+uv run flowwatch catalog flows --profile integral
+uv run flowwatch catalog institutions --profile integral --client $btg
+uv run flowwatch catalog routes --profile integral --base pcm_reports_payments
+uv run flowwatch catalog coverage --profile integral
+uv run flowwatch catalog stages --profile integral --flow vinculo-de-conta
+uv run flowwatch catalog volumes --profile integral --base pcm_reports_payments --endpoint /payments/v5/consents --start 2026-11
+uv run flowwatch catalog reconciliation --profile integral --start 2026-11 --end 2026-11 --client $btg --server $itau
+uv run flowwatch investigate --profile integral --client $btg --server $itau --before 2026-10 --after 2026-11 --cutoff 500
+```
+
+As consultas de etapas aceitam fluxo. As de chamadas aceitam base e rota exata. A descoberta por instituição mantém o papel de cada ID. A taxa especializada está disponível apenas para pagamentos com redirecionamento. Veja o [contrato de consulta](docs/contrato.md) e os [resultados do Bloco A](docs/progresso.md).
 
 ## Como interpretar
 
 - A conversão é a soma da etapa 10 dividida pela soma da 04a. Base zero gera taxa indefinida. As etapas posteriores podem aparecer sem registro da etapa anterior.
 - O ranking separa variação da taxa e da participação de cada detentor. O corte vale nos dois meses. O residual reúne também entradas e saídas. Quando só há exposição em um mês, a contribuição líquida do residual é atribuída à composição por convenção.
 - A semana pertence ao mês da sexta-feira de fechamento. A estimativa aplica a taxa anterior à nova base. O resultado depende da ordem das substituições e não quantifica Pix liquidados, pessoas ou perdas financeiras.
-- O kit cobre chamadas apenas do BTG para a Nu. Faltam 26 a 30 de setembro na primeira coorte. O Itaú tem funil e fica sem série técnica. Os agregados não permitem concluir causalidade.
+- O perfil parcial cobre chamadas apenas de BTG para Nu. O integral também mostra a série do Itaú. Em ambos faltam 26 a 30 de setembro na primeira coorte. Datas sem registro ficam ausentes. Mesmo com todas as datas, uma divergência em relação ao funil não identifica falha ou causa.
 - Para auditar, localize o código da tabela em `evidence`, siga os caminhos em `inputs` e `result`, confira versão e hash em `sources` e consulte `queries` para ver o SQL e os parâmetros. A consulta pressupõe a mesma versão ativa. Veja o [contrato](docs/contrato.md).
 
 ### Quando o parecer limita a interpretação
+
+Na tabela de cobertura, confira se o arquivo de chamadas estava disponível, se o recorte incluía o par e em quais datas houve registros. Um dia com zero válidas é observado. A lista `technical.coverage` do JSON detalha os intervalos e `evidence.T.sources` identifica os arquivos que forneceram valores. Para reproduzir a regressão de Belvo → Dock com o kit 02, defina `FLOWWATCH_KIT_FULL` conforme a seção de testes e execute `uv run --locked pytest -q tests/test_full_acceptance.py -k belvo`. O teste utiliza uma cópia temporária do manifesto e compara os dois cenários pela CLI e pela API.
 
 Se nenhum detentor atingir o corte nos dois meses, o ranking mantém o residual e o parecer explica por que não há comparação individual. O corte só muda em uma nova consulta solicitada pelo analista. Uma lista de hipóteses vazia indica evidência insuficiente para as hipóteses avaliadas. A estabilidade de uma etapa exige duas medidas comparáveis.
 
@@ -52,9 +92,10 @@ uv run flowwatch investigate --client 63157678-2559-4c12-a1f8-859a278e408a --ser
 
 ## API local de leitura
 
-Com a base já carregada, inicie o servidor em um terminal.
+Com a base já carregada, inicie o servidor em um terminal. Para o perfil parcial padrão, deixe `FLOWWATCH_DB` sem definição.
 
 ```powershell
+$env:FLOWWATCH_DB = (Resolve-Path .local/integral.duckdb).Path
 uv run uvicorn flowwatch.api:create_app --factory --host 127.0.0.1 --port 8000
 ```
 
@@ -64,24 +105,28 @@ Para outro banco, defina `$env:FLOWWATCH_DB` antes de iniciar. Em outro terminal
 $base = 'http://127.0.0.1:8000'
 $filtros = 'client=0bd0b05e-ce18-5105-bbe9-ddf16a79eff9&server=926e3037-a685-553c-afa3-f7cb46ff8084&before=2026-10&after=2026-11&cutoff=500'
 Invoke-RestMethod "$base/health"
+Invoke-RestMethod "$base/catalog/coverage"
+Invoke-RestMethod "$base/catalog/reconciliation?start=2026-11&end=2026-11"
 Invoke-RestMethod "$base/comparisons?$filtros"
 Invoke-RestMethod "$base/ranking?$filtros"
 Invoke-RestMethod "$base/investigation?$filtros"
 ```
 
-O documento OpenAPI está em `/openapi.json`. As quatro rotas usam GET. A investigação retorna o JSON completo. As outras consultas analíticas recortam suas seções. Um filtro inválido gera 422, ausência de funil gera 404 e indisponibilidade do banco gera 503. A falta de chamadas mantém a investigação disponível com `technical.available=false`. Encerre com Ctrl+C antes de atualizar o banco em outro processo.
+O documento OpenAPI está em `/openapi.json`. As rotas usam GET. `/catalog/{resource}` recebe os mesmos filtros da CLI como parâmetros da URL. A investigação retorna o JSON completo. Comparações e ranking recortam suas seções. Um filtro inválido gera 422, ausência de funil na investigação gera 404 e indisponibilidade do banco gera 503. A falta de chamadas mantém a investigação disponível com `technical.available=false`. Encerre com Ctrl+C antes de atualizar o banco em outro processo.
 
 Os grupos de desenvolvimento e API são instalados por padrão. Para executar somente o núcleo, use `uv run --locked --no-default-groups flowwatch verify`.
 
 ## Testes
 
 ```powershell
-uv run ruff check .
-uv run ruff format --check .
-uv run pytest -m "not real"
+uv run --locked ruff check .
+uv run --locked ruff format --check .
+uv run --locked pytest -m "not real"
 $env:FLOWWATCH_KIT = (Resolve-Path ../FlowWatch_Kit_Sprint_01).Path
-uv run pytest -m real
-uv run pytest
+uv run --locked pytest -m "real and not full"
+$env:FLOWWATCH_KIT_FULL = (Resolve-Path ../FlowWatch_Kit_Sprint_02).Path
+uv run --locked pytest -m full
+uv run --locked pytest
 ```
 
-Sem a variável, o pytest informa quais testes reais pulou. A CI executa as verificações rápidas com dados mínimos. [Progresso e retomada](docs/progresso.md).
+Sem cada variável, o pytest pula os testes do respectivo kit. Os testes `full` reconstroem dois bancos temporários com cópias de `originais/` e `manifesto.csv`. Usam `controle/` separadamente para verificar as saídas. A CI executa Ruff, formatação e apenas os testes rápidos com dados mínimos.

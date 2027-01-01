@@ -22,6 +22,17 @@ build/
 /conferencia/
 /FlowWatch_Kit*/
 /FlowWatch_Sprint_01.md
+/FlowWatch_Sprint_02.md
+/FlowWatch_S02_Revisao_Bloco_A.md
+/controle/
+/dicionarios/
+/bronze/
+/silver/
+/quarentena/
+*.files/
+*.parquet.tmp
+*_????-??_????-??_*.json
+*_????-??_????-??_*.md
 /LEIA-ME.txt
 /reports/
 /entrada/

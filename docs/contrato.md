@@ -2,7 +2,37 @@
 
 Python 3.12 e DuckDB. Os resultados usam JSON estrito, datas ISO, meses AAAA-MM, taxas como frações e efeitos em pontos percentuais. Não há relógio de execução no resultado comparável. Os índices 0 e 1 correspondem a antes e depois. Taxas indefinidas são nulas e têm motivo. Os filtros inválidos geram `ValueError` e a ausência de funil gera sua subclasse `MissingCoverage`.
 
-## Ingestão e versões
+## Perfis da Sprint 02
+
+Um arquivo DuckDB pertence a um único perfil. `demo` é a carga original da Sprint 01. `integral` usa `flowwatch.full.load_full(root: Path, db: Path)`, com a pasta de manifesto e ZIPs e o caminho do banco. Retorna a mesma lista de fontes ativas de `ingest.sources(con)`. Metadados em JSON estrito, datas em texto ISO. As views `funil`, `chamadas` e `fontes_ativas` preservam as colunas existentes. No integral, cobertura integral e IDs de escopo nulos. A origem é o ZIP oficial, com dicionário preservado. A revisão combina conjunto, mês, versão e hash do ZIP. Uma mesma versão com hash divergente exige investigação. Uma falha não substitui uma edição válida.
+
+`flowwatch.catalog.query_catalog(con, resource: str, filters: dict)` retorna uma lista de dicionários em ordem estável. Recursos `months`, `flows`, `institutions`, `routes`, `coverage`, `stages`, `volumes`, `reconciliation`. Filtros opcionais `client`, `server` (UUID), `start`, `end` (meses civis inclusivos), `base`, `flow`, `endpoint`. Rejeitar combinações incompatíveis com ValueError. Reconciliação exige start=end e usa a coorte do funil de pagamento. Campos das linhas em português. Sem observações, lista vazia. A CLI e a API usam o mesmo serviço.
+
+### Originais e dados tipados
+
+Na primeira carga, `collected_at` opcional registra em `coletado_em` a data documentada de coleta, nula se desconhecida. O catálogo interno `revisoes_integrais` guarda também o instante local de ingestão em `recebido_em` (TIMESTAMPTZ), excluído do resultado comparável. `gerado_em`, `apurado_em` e `dados_ate` descrevem a edição oficial. `origem` identifica a URL, `sha256` identifica o ZIP. O manifesto é a âncora de confiança local.
+
+1. Bronze preserva o ZIP e o LEIA-ME em `<banco>.files/bronze/`. A validação exige a estrutura da edição do kit, com CSV, JSONL e LEIA-ME. O CSV é lido em blocos de 1 MiB. A segunda representação permanece no ZIP. Limites por membro processado de 8 GiB para CSV e 1 MiB para LEIA-ME.
+2. Silver guarda um Parquet Zstandard por conjunto, mês e revisão. O DuckDB lê o CSV temporário com uma thread e limite configurado de 256 MB para o gerenciador de memória. Confere esquema, domínio, datas, contagens e unicidade das etapas. Os campos `sha256_csv` e `sha256_parquet` permitem conferir os conteúdos. Os caminhos `bronze`, `dicionario` e `parquet` são relativos à pasta `.files`.
+3. A transação publica apenas a maior versão validada por conjunto e mês. A recarga da mesma edição verifica a integridade dos artefatos. Uma falha de validação reverte o lote e, se há uma cópia do ZIP, preserva o arquivo e o motivo em quarentena. Um manifesto inválido pode ser recusado antes da cópia. Se houver interrupção entre gravar arquivos e confirmar o catálogo, os arquivos ainda invisíveis só são reaproveitados com hashes iguais. As views usam caminhos absolutos. Após mover banco e pasta juntos, repita a carga antes de consultar.
+
+### Consultas e reconciliação
+
+O serviço retorna `profile`, `resource`, `filters` e `rows`. Os filtros do catálogo são compartilhados por CLI e API. IDs canônicos distinguem cliente e servidor. A cobertura conta pares direcionais distintos dentro de cada grupo. Somar pares de vários grupos pode repetir a mesma combinação. As etapas ficam separadas por fluxo e mês. Volumes por mês civil, base e rota exata incluem erros de cliente. As válidas somam sucessos e erros de servidor.
+
+Para reconciliar, o conjunto de partida reúne os pares do funil de `pagamento`. Agregam-se as chamadas por dia e par em `pcm_reports_payments`, rota `/payments/v5/consents`, na janela das semanas fechadas às sextas. Uma data com apenas erros de cliente conta como observada com zero válidas. As contagens de 01 e 02 são comparadas com válidas e sucessos, respectivamente.
+
+| Estado | Leitura |
+| --- | --- |
+| `sem_registro` | Nenhuma data observada. Volumes nulos. |
+| `parcial` | Há registros em parte da janela. Volumes apenas dos dias observados. |
+| `sem_etapas` | Há registros em todas as datas e falta 01 ou 02. |
+| `confere` | Há registros em todas as datas e as duas contagens coincidem. |
+| `diverge` | Há registros em todas as datas e ao menos uma contagem difere. |
+
+Datas completas não garantem medição exaustiva. Ausência de registro não prova ausência de tráfego. Os arquivos por par têm escopo diferente dos totais do portal que incluem chamadas sem par identificado. Nenhum estado permite atribuir causalidade.
+
+## Ingestão e versões do perfil demo
 
 `flowwatch.ingest.load(data_dir, db)` recebe dois caminhos, o diretório de entrada e o arquivo DuckDB. Retorna a lista ordenada de metadados ativos, também acessível com `flowwatch.ingest.sources(con)`. As chaves são `kind`, `mes`, `versao`, `arquivo`, `sha256`, `bytes`, `linhas`, `cobertura`, `cliente_id` e `servidor_id`. Os dois IDs delimitam o recorte de chamadas. O funil integral deixa esses campos nulos no catálogo.
 
@@ -10,7 +40,7 @@ O SHA256SUMS e a pasta fontes ficam ao lado de entrada. O hash do CSV é distint
 
 - A transação valida todo o lote antes do commit. A chave de revisão é conjunto, mês e versão. Conteúdo diferente sob a mesma chave já carregada causa erro. A maior versão aprovada é a ativa.
 - As views `funil` e `chamadas` mostram as colunas originais mais `versao`. Contagens usam BIGINT, datas usam DATE, ordem e versão usam INTEGER. Os demais campos são textuais. A classe é nula nos sucessos.
-- O funil exige unicidade por versão, mês, fluxo, iniciador, detentor e etapa. Nas chamadas, preservar a multiplicidade evita apagar chamadas válidas com chaves aparentes repetidas. O contrato atual admite um recorte por mês, com um par de instituições.
+- O funil exige unicidade por versão, mês, fluxo, iniciador, detentor e etapa. Nas chamadas, preservar a multiplicidade evita apagar chamadas válidas com chaves aparentes repetidas. Apenas o perfil `demo` limita as chamadas a um recorte mensal de um par.
 
 ## Análise
 
@@ -24,6 +54,23 @@ O SHA256SUMS e a pasta fontes ficam ao lado de entrada. O hash do CSV é distint
 | `volume` | Janelas, semanas e médias semanais. Duração, intensidade e conversão em contagens da etapa 10. A diferença é observado menos esperado. |
 | `technical` | Disponibilidade, motivo, série diária, meses civis, coortes e janelas de 28 dias. Datas faltantes constam em `missing`. Somente coortes completas permitem comparar com 01 e 02. |
 | `queries` | SQL e parâmetros executados sobre as views ativas. As consultas de funil e chamadas agregam separadamente para evitar multiplicação de contagens. |
+
+### R03 · Cobertura das chamadas no parecer v1
+
+O serviço acrescenta `technical.coverage` ao JSON da investigação. A CLI e a API usam o mesmo resultado. A lista cobre a união dos dois intervalos inclusivos de `queries.chamadas.params`, do início de cada coorte ao fim do respectivo mês civil. Há uma linha por trecho mensal consultado, inclusive no mês anterior quando a coorte começa nele. A interseção das janelas conta uma só vez. Meses intermediários fora de ambas ficam de fora.
+
+Cada linha contém `start`, `end`, `status`, `source`, `version`, `sha256`, `observed_days` e `zero_valid_dates`. Versão e hash identificam a edição ativa quando existe. O hash é o do CSV no perfil parcial e o do ZIP no integral. `source` referencia o nome em `sources` apenas quando a fonte se aplica ao par.
+
+| Estado | Interpretação para a rota exata de consentimentos |
+| --- | --- |
+| `missing_file` | Falta a partição ativa de chamadas do mês. Fonte, versão e hash nulos. |
+| `out_of_scope` | O arquivo ativo se restringe a outro par. Fonte nula e edição identificada para explicar o recorte. |
+| `no_records` | A fonte cobre o par, mas não retornou linhas na rota e nas datas consultadas. |
+| `observed` | A consulta encontrou ao menos uma data com registro do par na rota. |
+
+`observed_days` conta datas distintas com registros. Zero datas não implica tráfego zero. Um dia com apenas erros de cliente aparece em `daily` e `zero_valid_dates`, com zero válidas. Esse dia fica fora de `missing`. Uma janela sem observações mantém contagens nulas quando há série em outra janela. Sem nenhuma observação, `available=false`, as séries do contrato v1 permanecem vazias e a cobertura continua disponível.
+
+`sources` cataloga o funil e as fontes de chamadas aplicáveis à consulta, inclusive as que serviram apenas para aferir cobertura. `evidence.T.sources` inclui exclusivamente os arquivos com observações. Sem registros, o parecer omite T. No Markdown, a tabela de cobertura distingue os quatro estados e as fontes ativas indicam quais forneceram valores. A cobertura consultada não certifica o fechamento da edição.
 
 ## Critérios do parecer
 

@@ -34,7 +34,12 @@ def evidence(r: dict) -> dict:
 
     def add(code, path, scope, formula, unit, inputs, technical=False):
         query = "chamadas" if technical else "funil"
-        src = [s["arquivo"] for s in r["sources"] if s["kind"] == query]
+        if technical:
+            src = [
+                row["source"] for row in r["technical"]["coverage"] if row["status"] == "observed"
+            ]
+        else:
+            src = [s["arquivo"] for s in r["sources"] if s["kind"] == query]
         entries[code] = {
             "result": path,
             "inputs": inputs,

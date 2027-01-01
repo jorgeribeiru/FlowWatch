@@ -1,20 +1,36 @@
 """Casos de uso comuns à CLI e aos consumidores de leitura."""
 
 from dataclasses import asdict
+from datetime import date, timedelta
+from itertools import batched
 from pathlib import Path
 
 import duckdb
 
 from .analysis import analyze
+from .catalog import query_catalog
 from .contracts import Query, validate
 from .evidence import evidence, narrative
 from .ingest import sources
+from .profiles import profile
 
 
 def connect(db: Path):
     if not db.is_file():
         raise FileNotFoundError("Base ausente. Execute flowwatch load antes da consulta.")
     return duckdb.connect(str(db), read_only=True)
+
+
+def catalog(db: Path, resource: str, filters: dict) -> dict:
+    """Anexa o escopo efetivo até para consultas sem observações."""
+    params = {k: v for k, v in filters.items() if v is not None}
+    with connect(db) as con:
+        return {
+            "profile": profile(con),
+            "resource": resource,
+            "filters": params,
+            "rows": query_catalog(con, resource, params),
+        }
 
 
 def verify(db: Path) -> dict:
@@ -44,21 +60,60 @@ def verify(db: Path) -> dict:
         return {"rows": sum(row[-1] for row in counts), "sources": manifest}
 
 
+def _call_coverage(result: dict, active: list[dict]) -> list[dict]:
+    """Unir os dois intervalos de CALLS_SQL, sem preencher o espaço entre eles."""
+    client, server, *bounds = result["queries"]["chamadas"]["params"]
+    windows = {}
+    for start, end in batched(bounds, 2):
+        first, last = date.fromisoformat(start), date.fromisoformat(end)
+        for offset in range((last - first).days + 1):
+            day = (first + timedelta(days=offset)).isoformat()
+            windows.setdefault(day[:7], set()).add(day)
+
+    files = {s["mes"]: s for s in active if s["kind"] == "chamadas"}
+    daily = result["technical"]["daily"]
+    coverage = []
+    for month, dates in sorted(windows.items()):
+        source = files.get(month)
+        observed = [d for d in daily if d["date"] in dates]
+        if source is None:
+            status = "missing_file"
+        elif source["cobertura"] != "integral" and (
+            source["cliente_id"],
+            source["servidor_id"],
+        ) != (client, server):
+            status = "out_of_scope"
+        else:
+            status = "observed" if observed else "no_records"
+        coverage.append(
+            dict(
+                start=min(dates),
+                end=max(dates),
+                status=status,
+                source=source["arquivo"] if status in ("observed", "no_records") else None,
+                version=source["versao"] if source else None,
+                sha256=source["sha256"] if source else None,
+                observed_days=len(observed),
+                zero_valid_dates=[d["date"] for d in observed if d["valid"] == 0],
+            )
+        )
+    return coverage
+
+
 def investigate(db: Path, q: Query) -> dict:
     validate(q)
     with connect(db) as con:
         result = analyze(con, q)
+        scope = profile(con)
+        active = sources(con)
+        coverage = _call_coverage(result, active)
+        result["technical"]["coverage"] = coverage
+        consulted = {row["source"] for row in coverage if row["source"]}
         manifest = [
             s
-            for s in sources(con)
+            for s in active
             if (s["kind"] == "funil" and s["mes"] in (q.before, q.after))
-            or (
-                s["kind"] == "chamadas"
-                and (s["cliente_id"], s["servidor_id"]) == (q.client, q.server)
-                and any(
-                    w["start"][:7] <= s["mes"] <= w["end"][:7] for w in result["volume"]["periods"]
-                )
-            )
+            or (s["kind"] == "chamadas" and s["arquivo"] in consulted)
         ]
         names = con.execute(
             """
@@ -69,6 +124,7 @@ def investigate(db: Path, q: Query) -> dict:
         ).fetchone()
     result.update(
         schema_version=1,
+        profile=scope,
         filters={**asdict(q), "fluxo": "pagamento"},
         client_name=names[0] or q.client,
         server_name=names[1] or q.server,

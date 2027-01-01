@@ -1,4 +1,75 @@
-# Sprint 01
+# Sprint 02
+
+Base `origin/main` em `0078dd1`, PR #1 integrado. Branch `feat/s02-dados-integrais`. Plano atualizado em `../FlowWatch_Kit_Sprint_02/FlowWatch_Sprint_02.md`.
+
+- Bloco A concluído localmente em 01/01/2027. Aguardar revisão conjunta antes de avançar.
+- Bloco B pendente de revisão de A. F02.10 a F02.12 abrangem descoberta, sincronização incremental e cobertura operacional.
+- Bloco C pendente. F02.13 deve ampliar o histórico e a cobertura de todo o catálogo por família, com validação da granularidade de cada fonte. O inventário inicial tem 15 conjuntos, dos quais dois estão neste kit. Novos conjuntos devem entrar no inventário conforme descobertos.
+- **F02.14 pendente, última etapa obrigatória da Sprint 02.** Somente após a revisão conjunta dos blocos A, B e C, com entregas reunidas e lacunas documentadas. D1 fará inventário em leitura. D2 aplicará apenas a limpeza aprovada em conjunto, em branch separada, com testes dos dois perfis e possibilidade de reversão. Encerrar antes da F03.2.
+
+## R03 · Rastreabilidade das consultas
+
+Reprodução em `211d95e` com cópias temporárias dos ZIPs e do manifesto. Para Belvo → Dock em outubro e novembro de 2026, corte 500, dois funis e chamadas de novembro geravam o mesmo JSON que a carga com outubro v3 incluído. O teste real falhou antes da correção. A seleção de fontes dependia apenas das datas com registros.
+
+Com `ae3c066`, a cobertura segue as duas janelas consultadas e o escopo das partições ativas. A origem dos valores permanece restrita às datas observadas. As regressões reais de `1a94556` conferem a CLI, a API e o Markdown. O teste de Belvo → Dock guarda as duas exportações em pastas distintas e pode ser repetido conforme o [README](../README.md).
+
+| Trecho da consulta | Sem chamadas de outubro no banco | Após incluir outubro v3 |
+| --- | --- | --- |
+| 26 a 30/09 | Arquivo ausente | Arquivo ausente |
+| 01 a 31/10 | Arquivo ausente | Sem registros do par na rota. Fonte apenas de cobertura. |
+| 01 a 30/11 | v7, oito sucessos em 22/11 | v7, mesmos oito sucessos em 22/11 |
+
+A consulta agregada pelos IDs dos 898 pares de pagamento nos dois funis identificou os oito com registros da rota só em novembro. Todos separam outubro de novembro corretamente. No perfil parcial, BTG → Itaú fica fora do recorte e sem evidência T. Os testes incluem meses distantes, ausência de registros na rota e dia com apenas erros de cliente. Dias sem registro continuam ausentes.
+
+Com os dois kits configurados, `uv sync --locked`, Ruff e formatação passaram. A suíte conjunta passou nos 119 testes em 44,30 s, com 96 rápidos, 14 reais do kit 01 e 9 reais do kit 02, sem falhas ou pulos. A recarga e a reconstrução reproduziram as 5.101.906 linhas da edição fixa. As classificações dos 1.121 pares permaneceram iguais. Os 182 pares divergentes somam 6.039.210 de 6.220.864 pedidos da etapa 04a (97,08%). Essa fração mede o volume dos pares, sem quantificar erros de chamada.
+
+### Critérios pendentes para o Bloco B
+
+1. **Fechamento do período.** Distinguir arquivo integral de período fechado. Exibir `dados_ate` e, para um funil parcial até 12/11, suspender comparações, projeções e hipóteses mensais que pressupõem fechamento. Avaliar separadamente as chamadas.
+2. **Histórico dos pareceres.** Identificar as exportações por edição ou conjunto de hashes. Conservar as duas saídas anteriores após revisão da fonte e evitar duplicação na repetição da mesma edição.
+3. **Integridade das partições anteriores.** Conferir hashes de todos os artefatos ativos, inclusive os herdados ao carregar outra fonte. Testar Parquet modificado com a mesma contagem e ausência do ZIP preservado. Manter a verificação completa separada da sondagem rápida de saúde da API.
+
+O Bloco B aguarda revisão conjunta. F02.14 continua como última etapa obrigatória após A, B e C.
+
+## Evidências do Bloco A antes da R03
+
+| Passo | Commit | Entrega |
+| --- | --- | --- |
+| F02.6 | `8938fd5` | Perfis isolados, compatibilidade com bancos anteriores, seleção de fontes e proteção local. |
+| F02.7 | `5d65150` | Manifesto, ZIP original, dicionário, origem, hashes, datas, histórico e quarentena. |
+| F02.8 | `5d65150` | CSV em fluxo, Parquet tipado e publicação transacional das partições ativas. |
+| F02.9 | `7a08dc3`, `47b152a`, `21ab6d2` | Oito consultas, serviço, CLI, API, pareceres e aceite independente dos originais. |
+
+As duas cargas e a reconstrução independente em diretórios novos usaram apenas o manifesto e os ZIPs como entrada. As quatro partições mantiveram hashes idênticos entre as reconstruções. Uma conferência adicional comparou por posição todas as colunas originais com os Parquets externos, com zero diferenças. Controles e Parquets externos ficam restritos à validação.
+
+| Perfil integral | Outubro de 2026 | Novembro de 2026 | Linhas |
+| --- | ---: | ---: | ---: |
+| Funil | 61.161 (v3) | 66.303 (v15) | 127.464 |
+| Chamadas | 2.546.153 (v3) | 2.428.289 (v7) | 4.974.442 |
+| Total | 2.607.314 | 2.494.592 | 5.101.906 |
+
+Conferidos os 16 grupos mensais, incluindo 53.328 linhas de compartilhamento, 25.992 de pagamento, 27.864 de pagamentos automáticos e 20.280 de vínculo no funil. Os volumes das quatro bases foram validados separadamente.
+
+| Base de chamadas | Linhas nos dois meses | Válidas em outubro | Válidas em novembro |
+| --- | ---: | ---: | ---: |
+| Dados do cliente | 4.197.424 | 38.987.338.515 | 38.645.232.892 |
+| Portabilidade de crédito | 2.047 | 440.386 | 272.498 |
+| Pagamentos | 476.359 | 590.407.457 | 691.452.759 |
+| Segurança | 298.612 | 19.880.813.143 | 19.090.172.352 |
+
+Nas chamadas há 4.075 pares direcionais e 109 rotas distintas. Pagamentos tem 2.370 pares e 21 rotas. As 890.322 linhas com erro de cliente correspondem a 1.788.559.226 chamadas preservadas. O perfil parcial continua com 128.097 linhas e série técnica apenas de BTG → Nu. As 633 linhas de chamadas desse perfil já estão contidas no integral.
+
+Na coorte de 31/10 a 27/11, BTG → Nu variou −6,55 p.p., com 5.536 válidas e 5.529 sucessos. BTG → Itaú variou +8,83 p.p., com 2.293 válidas e 2.290 sucessos. Os dois pares coincidem com 01 e 02 na rota de consentimentos. Faltam 26 a 30/09 na coorte de outubro. Dos 1.121 pares de pagamento de novembro, 869 têm cobertura parcial. Dos 252 com registros nas 28 datas, 70 coincidem e 182 divergem. Todas as linhas reproduzem o diagnóstico externo. Divergência não identifica falha ou causa.
+
+### Verificação e retomada
+
+- Ambiente limpo com `uv sync --locked`, Ruff e formatação aprovados em 30 arquivos Python. Passaram 93 testes rápidos em 19,01 s, 14 com o kit 01 em 12,95 s e 7 com o kit 02 em 38,80 s. Suíte conjunta com 114 aprovados em 63,14 s, sem pulos. Os testes externos ficam fora da CI.
+- A comparação de CLI, JSON, Markdown e API cobriu ambos os pareceres integrais. Em servidor local temporário, saúde, cobertura, reconciliação e investigação do Itaú responderam HTTP 200. O pacote wheel inclui os dois esquemas SQL.
+- Ensaio local no Windows 11 Pro, i5-13450HX, 23,7 GiB de RAM, Python 3.12.16 e DuckDB 1.5.6. Uma execução de cada comando via função de entrada da CLI, sem inicialização do interpretador. Carga 16,89 s, recarga 0,374 s, demonstração sobre banco carregado 0,657 s, reconciliação de novembro 0,175 s e reconstrução separada 15,989 s. Pico do conjunto de trabalho medido pelo Windows em 156,95 MiB na carga e 179,61 MiB no processo completo. São observações locais, sujeitas a cache e concorrência.
+- Espaço persistente por banco integral em bytes lógicos, excluindo kit, diretórios temporários e relatórios. Bronze 92.804.357, Silver 16.599.730 e DuckDB 1.323.008, somando 105,60 MiB.
+- Para retomar, confira `git status -sb`, `git fetch origin`, `git log --oneline origin/main..HEAD` e a CI do SHA publicado. Reproduza a carga e os testes do [README](../README.md). Consulte o [contrato](contrato.md) antes de alterar formatos, filtros ou fórmulas. Os ZIPs atendem à edição atual dos dicionários. A coleta automática e as demais famílias permanecem pendentes.
+
+# Sprint 01 · histórico integrado pelo PR #1
 
 Branch `feat/s01-investigacao-local` a partir de `e995f17`. Plano local em `../FlowWatch_Kit_Sprint_01/FlowWatch_Sprint_01.md`. Use os comandos do [README](../README.md) e leia o [contrato](contrato.md).
 
@@ -40,7 +111,7 @@ Passaram 49 testes rápidos e 14 reais. A suíte conjunta passou nos 63 testes, 
 
 O teste `test_one_pair_per_initiator_at_default_cutoff` seleciona um par por iniciador com o maior mínimo mensal de 04a, depois o maior total e por fim o ID do detentor. Entre os 34 iniciadores, 13 não tinham detentor elegível no corte 500. As referências indevidas a S nesses casos passaram de 13 para zero. Na amostra completa, 7 pareceres mantiveram hipóteses. Os resultados numéricos dos 34 pares permaneceram iguais. Para BTG com Nu e Itaú no corte 500, somente o bloco narrativo mudou nos JSONs.
 
-## Retomada
+## Estado anterior à integração da Sprint 01
 
 Confira `git status -sb`, `git log --oneline main..HEAD` e `git diff --check main`. Reproduza a demonstração e a suíte do README com o kit externo. O núcleo está pronto para revisão de PR. As chamadas cobrem só BTG para Nu e faltam cinco dias para fechar outubro. Atribuição causal continua fora do alcance.
 

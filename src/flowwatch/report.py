@@ -165,15 +165,39 @@ def _volume(v):
     return lines
 
 
+def _coverage(rows):
+    statuses = {
+        "missing_file": "Arquivo ausente",
+        "out_of_scope": "Par fora do recorte",
+        "no_records": "Sem registros do par na rota",
+        "observed": "Com registros do par na rota",
+    }
+    body = []
+    for row in rows:
+        source = f"v{row['version']}" if row["version"] is not None else "—"
+        if row["status"] == "out_of_scope":
+            source += " (recorte excluído)"
+        period = row["start"] + " a " + row["end"]
+        body.append([period, statuses[row["status"]], source, row["observed_days"]])
+    lines = ["### Cobertura das chamadas", ""]
+    lines += table(["Período consultado", "Situação", "Edição", "Dias com registro"], body)
+    zero = [day for row in rows for day in row["zero_valid_dates"]]
+    if zero:
+        lines += ["Zero chamadas válidas em " + ", ".join(zero) + ". Esses dias têm registro.", ""]
+    return lines
+
+
 def _technical(t):
-    if not t["available"]:
-        return ["## Chamadas do par", "", t["reason"], ""]
     lines = [
-        "## Chamadas do par [T]",
+        "## Chamadas do par" + (" [T]" if t["available"] else ""),
         "",
         "`pcm_reports_payments` · `/payments/v5/consents`. Contagens apenas em dias observados.",
         "",
     ]
+    if "coverage" in t:
+        lines += _coverage(t["coverage"])
+    if not t["available"]:
+        return lines + [t["reason"], ""]
     for key, title in (
         ("cohorts", "Coorte do funil"),
         ("comparable", "Últimos 28 dias da coorte"),
@@ -249,9 +273,18 @@ def markdown(r: dict) -> str:
         "",
         "### Fontes ativas",
         "",
-        "Open Finance Brasil · Estudo independente. O recorte de chamadas é parcial.",
+        "Open Finance Brasil · Estudo independente. "
+        + (
+            "Arquivos integrais das competências selecionadas."
+            if r["profile"] == "integral"
+            else "O recorte de chamadas é parcial."
+        ),
         "",
     ]
+    observed = r["evidence"].get("T", {}).get("sources", [])
     for s in r["sources"]:
-        lines.append(f"- `{s['arquivo']}` · v{s['versao']} · SHA-256 `{s['sha256']}`")
+        role = ""
+        if s["kind"] == "chamadas":
+            role = " · valores de [T]" if s["arquivo"] in observed else " · apenas cobertura"
+        lines.append(f"- `{s['arquivo']}` · v{s['versao']} · SHA-256 `{s['sha256']}`{role}")
     return "\n".join(lines) + "\n"

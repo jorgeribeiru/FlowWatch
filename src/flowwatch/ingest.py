@@ -7,6 +7,8 @@ from pathlib import Path
 
 import duckdb
 
+from .profiles import ensure_profile
+
 MANIFEST = "fontes/manifesto_originais.csv"
 KINDS = {"funil-de-conversao": "funil", "chamadas-entre-instituicoes": "chamadas"}
 
@@ -165,6 +167,7 @@ def load(data_dir: Path, db: Path) -> list[dict]:
         db.parent.mkdir(parents=True, exist_ok=True)
         with duckdb.connect(db) as con:
             con.begin()
+            ensure_profile(con, "demo")
             con.execute(Path(__file__).with_name("schema.sql").read_text(encoding="utf-8"))
             for partition in _partitions(data_dir):
                 _import(con, *partition)
