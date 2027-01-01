@@ -55,6 +55,23 @@ O SHA256SUMS e a pasta fontes ficam ao lado de entrada. O hash do CSV é distint
 | `technical` | Disponibilidade, motivo, série diária, meses civis, coortes e janelas de 28 dias. Datas faltantes constam em `missing`. Somente coortes completas permitem comparar com 01 e 02. |
 | `queries` | SQL e parâmetros executados sobre as views ativas. As consultas de funil e chamadas agregam separadamente para evitar multiplicação de contagens. |
 
+### R03 · Cobertura das chamadas no parecer v1
+
+O serviço acrescenta `technical.coverage` ao JSON da investigação. A CLI e a API usam o mesmo resultado. A lista cobre a união dos dois intervalos inclusivos de `queries.chamadas.params`, do início de cada coorte ao fim do respectivo mês civil. Há uma linha por trecho mensal consultado, inclusive no mês anterior quando a coorte começa nele. A interseção das janelas conta uma só vez. Meses intermediários fora de ambas ficam de fora.
+
+Cada linha contém `start`, `end`, `status`, `source`, `version`, `sha256`, `observed_days` e `zero_valid_dates`. Versão e hash identificam a edição ativa quando existe. O hash é o do CSV no perfil parcial e o do ZIP no integral. `source` referencia o nome em `sources` apenas quando a fonte se aplica ao par.
+
+| Estado | Interpretação para a rota exata de consentimentos |
+| --- | --- |
+| `missing_file` | Falta a partição ativa de chamadas do mês. Fonte, versão e hash nulos. |
+| `out_of_scope` | O arquivo ativo se restringe a outro par. Fonte nula e edição identificada para explicar o recorte. |
+| `no_records` | A fonte cobre o par, mas não retornou linhas na rota e nas datas consultadas. |
+| `observed` | A consulta encontrou ao menos uma data com registro do par na rota. |
+
+`observed_days` conta datas distintas com registros. Zero datas não implica tráfego zero. Um dia com apenas erros de cliente aparece em `daily` e `zero_valid_dates`, com zero válidas. Esse dia fica fora de `missing`. Uma janela sem observações mantém contagens nulas quando há série em outra janela. Sem nenhuma observação, `available=false`, as séries do contrato v1 permanecem vazias e a cobertura continua disponível.
+
+`sources` cataloga o funil e as fontes de chamadas aplicáveis à consulta, inclusive as que serviram apenas para aferir cobertura. `evidence.T.sources` inclui exclusivamente os arquivos com observações. Sem registros, o parecer omite T. No Markdown, a tabela de cobertura distingue os quatro estados e as fontes ativas indicam quais forneceram valores. A cobertura consultada não certifica o fechamento da edição.
+
 ## Critérios do parecer
 
 Na revisão R01, a chave `evidence.S` passou a ser condicional, como `T`. Ela exige ao menos um valor comparável de 05, 06 ou 07 na lista `stages`. A ausência de detentores no corte retorna `stages=[]`. Um dado de etapa ausente gera variação nula no JSON (`null`). Duas proporções iguais com bases válidas geram variação numérica zero.

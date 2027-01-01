@@ -7,7 +7,31 @@ Base `origin/main` em `0078dd1`, PR #1 integrado. Branch `feat/s02-dados-integra
 - Bloco C pendente. F02.13 deve ampliar o histórico e a cobertura de todo o catálogo por família, com validação da granularidade de cada fonte. O inventário inicial tem 15 conjuntos, dos quais dois estão neste kit. Novos conjuntos devem entrar no inventário conforme descobertos.
 - **F02.14 pendente, última etapa obrigatória da Sprint 02.** Somente após a revisão conjunta dos blocos A, B e C, com entregas reunidas e lacunas documentadas. D1 fará inventário em leitura. D2 aplicará apenas a limpeza aprovada em conjunto, em branch separada, com testes dos dois perfis e possibilidade de reversão. Encerrar antes da F03.2.
 
-## Evidências do Bloco A
+## R03 · Rastreabilidade das consultas
+
+Reprodução em `211d95e` com cópias temporárias dos ZIPs e do manifesto. Para Belvo → Dock em outubro e novembro de 2026, corte 500, dois funis e chamadas de novembro geravam o mesmo JSON que a carga com outubro v3 incluído. O teste real falhou antes da correção. A seleção de fontes dependia apenas das datas com registros.
+
+Com `ae3c066`, a cobertura segue as duas janelas consultadas e o escopo das partições ativas. A origem dos valores permanece restrita às datas observadas. As regressões reais de `1a94556` conferem a CLI, a API e o Markdown. O teste de Belvo → Dock guarda as duas exportações em pastas distintas e pode ser repetido conforme o [README](../README.md).
+
+| Trecho da consulta | Sem chamadas de outubro no banco | Após incluir outubro v3 |
+| --- | --- | --- |
+| 26 a 30/09 | Arquivo ausente | Arquivo ausente |
+| 01 a 31/10 | Arquivo ausente | Sem registros do par na rota. Fonte apenas de cobertura. |
+| 01 a 30/11 | v7, oito sucessos em 22/11 | v7, mesmos oito sucessos em 22/11 |
+
+A consulta agregada pelos IDs dos 898 pares de pagamento nos dois funis identificou os oito com registros da rota só em novembro. Todos separam outubro de novembro corretamente. No perfil parcial, BTG → Itaú fica fora do recorte e sem evidência T. Os testes incluem meses distantes, ausência de registros na rota e dia com apenas erros de cliente. Dias sem registro continuam ausentes.
+
+Com os dois kits configurados, `uv sync --locked`, Ruff e formatação passaram. A suíte conjunta passou nos 119 testes em 44,30 s, com 96 rápidos, 14 reais do kit 01 e 9 reais do kit 02, sem falhas ou pulos. A recarga e a reconstrução reproduziram as 5.101.906 linhas da edição fixa. As classificações dos 1.121 pares permaneceram iguais. Os 182 pares divergentes somam 6.039.210 de 6.220.864 pedidos da etapa 04a (97,08%). Essa fração mede o volume dos pares, sem quantificar erros de chamada.
+
+### Critérios pendentes para o Bloco B
+
+1. **Fechamento do período.** Distinguir arquivo integral de período fechado. Exibir `dados_ate` e, para um funil parcial até 12/11, suspender comparações, projeções e hipóteses mensais que pressupõem fechamento. Avaliar separadamente as chamadas.
+2. **Histórico dos pareceres.** Identificar as exportações por edição ou conjunto de hashes. Conservar as duas saídas anteriores após revisão da fonte e evitar duplicação na repetição da mesma edição.
+3. **Integridade das partições anteriores.** Conferir hashes de todos os artefatos ativos, inclusive os herdados ao carregar outra fonte. Testar Parquet modificado com a mesma contagem e ausência do ZIP preservado. Manter a verificação completa separada da sondagem rápida de saúde da API.
+
+O Bloco B aguarda revisão conjunta. F02.14 continua como última etapa obrigatória após A, B e C.
+
+## Evidências do Bloco A antes da R03
 
 | Passo | Commit | Entrega |
 | --- | --- | --- |

@@ -77,6 +77,8 @@ As consultas de etapas aceitam fluxo. As de chamadas aceitam base e rota exata. 
 
 ### Quando o parecer limita a interpretação
 
+Na tabela de cobertura, confira se o arquivo de chamadas estava disponível, se o recorte incluía o par e em quais datas houve registros. Um dia com zero válidas é observado. A lista `technical.coverage` do JSON detalha os intervalos e `evidence.T.sources` identifica os arquivos que forneceram valores. Para reproduzir a regressão de Belvo → Dock com o kit 02, defina `FLOWWATCH_KIT_FULL` conforme a seção de testes e execute `uv run --locked pytest -q tests/test_full_acceptance.py -k belvo`. O teste utiliza uma cópia temporária do manifesto e compara os dois cenários pela CLI e pela API.
+
 Se nenhum detentor atingir o corte nos dois meses, o ranking mantém o residual e o parecer explica por que não há comparação individual. O corte só muda em uma nova consulta solicitada pelo analista. Uma lista de hipóteses vazia indica evidência insuficiente para as hipóteses avaliadas. A estabilidade de uma etapa exige duas medidas comparáveis.
 
 Se 04a for zero no mês inicial, falta a taxa usada na estimativa. A duração e as contagens semanais continuam disponíveis. Se apenas a base final for zero, a estimativa e a diferença valem zero, e a taxa final continua indefinida. Uma taxa inicial medida de 0% permite estimar normalmente.
