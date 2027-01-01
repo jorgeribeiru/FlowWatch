@@ -165,6 +165,11 @@ def test_full_payment_evidence(full_db, holder, delta, valid, success):
     assert json.loads(json.dumps(result, allow_nan=False)) == result
     assert result["comparisons"]["pair"]["delta_pp"] == pytest.approx(delta, abs=1e-8)
     assert result["technical"]["available"]
+    assert [item["status"] for item in result["technical"]["coverage"]] == [
+        "missing_file",
+        "observed",
+        "observed",
+    ]
     october, november = result["technical"]["cohorts"]
     assert october["missing"] == [f"2026-09-{day}" for day in range(26, 31)]
     assert october["matches_funnel"] is None
@@ -181,6 +186,37 @@ def test_full_payment_evidence(full_db, holder, delta, valid, success):
     assert set(result["evidence"]["T"]["sources"]) == files
 
 
+def test_eight_pairs_with_calls_only_in_november(full_db):
+    # Determinar os pares por ID antes de abrir os pareceres, sem usar o catálogo de cobertura.
+    with duckdb.connect(full_db, read_only=True) as con:
+        pairs = con.execute("""
+            WITH pairs AS (
+                SELECT cliente_id, servidor_id FROM funil
+                WHERE fluxo='pagamento' AND mes IN ('2026-10','2026-11')
+                GROUP BY cliente_id, servidor_id HAVING count(DISTINCT mes)=2
+            ), hits AS (
+                SELECT cliente_id, servidor_id, min(data) AS first_day
+                FROM chamadas WHERE base='pcm_reports_payments' AND endpoint='/payments/v5/consents'
+                  AND data BETWEEN '2026-10-01' AND '2026-11-30'
+                GROUP BY cliente_id, servidor_id
+            )
+            SELECT cliente_id, servidor_id, total FROM (SELECT *, count(*) OVER () AS total FROM pairs)
+            JOIN hits USING (cliente_id, servidor_id) WHERE first_day >= DATE '2026-11-01'
+        """).fetchall()
+    assert len(pairs) == 8
+    for client, server, total in pairs:
+        assert total == 898
+        result = investigate(full_db, Query(client, server, "2026-10", "2026-11"))
+        september, october, november = result["technical"]["coverage"]
+        assert september["status"] == "missing_file"
+        assert october["status"] == "no_records" and october["observed_days"] == 0
+        assert november["status"] == "observed" and november["observed_days"] > 0
+        assert result["evidence"]["T"]["sources"] == [november["source"]]
+        files = [s for s in result["sources"] if s["kind"] == "chamadas"]
+        assert [s["arquivo"] for s in files] == [october["source"], november["source"]]
+        assert [s["sha256"] for s in files] == [october["sha256"], november["sha256"]]
+
+
 def test_all_payment_pairs_in_november(full_db, full_kit):
     month = "2026-11"
     with duckdb.connect(full_db, read_only=True) as con:
@@ -194,6 +230,10 @@ def test_all_payment_pairs_in_november(full_db, full_kit):
         "diverge": 182,
     }
     assert sum(r["dias_com_registro"] == 28 for r in rows) == 252
+    volumes = Counter()
+    for row in rows:
+        volumes[row["reconciliacao"]] += row["etapa04a"]
+    assert volumes == {"parcial": 80_508, "confere": 101_146, "diverge": 6_039_210}
     for expected in reference:
         pair = expected["cliente_id"], expected["servidor_id"]
         actual = pairs[pair]
@@ -216,6 +256,60 @@ def test_all_payment_pairs_in_november(full_db, full_kit):
 @pytest.fixture
 def anyio_backend():
     return "asyncio"
+
+
+@pytest.mark.anyio
+async def test_belvo_dock_missing_vs_unobserved(full_kit, tmp_path, capsys):
+    q = Query(
+        "5883e379-43b1-4184-8304-df32a018620e",
+        "b20c07c6-ec63-5add-bdef-e1023017f166",
+        "2026-10",
+        "2026-11",
+    )
+    db = tmp_path / "belvo.duckdb"
+    root = tmp_path / "kit"
+    shutil.copytree(full_kit / "originais", root / "originais")
+    lines = (full_kit / "manifesto.csv").read_bytes().splitlines(keepends=True)
+    subset = [line for line in lines if b"2026-10_chamadas" not in line]
+    flags = [s for k, v in asdict(q).items() for s in ("--" + k, str(v))]
+    reports = []
+    transport = httpx.ASGITransport(app=create_app(db))
+    async with httpx.AsyncClient(transport=transport, base_url="http://local") as api:
+        for name, rows in [("sem-outubro", subset), ("com-outubro", lines)]:
+            (root / "manifesto.csv").write_bytes(b"".join(rows))
+            assert len(load_full(root, db)) == len(rows) - 1
+            out = tmp_path / name
+            args = ["investigate", "--db", str(db), "--output-dir", str(out), *flags]
+            assert main(args) == 0
+            paths = json.loads(capsys.readouterr().out)
+            result = json.loads(Path(paths["json"]).read_text(encoding="utf-8"))
+            md = Path(paths["md"]).read_text(encoding="utf-8")
+            response = await api.get("/investigation", params=asdict(q))
+            assert response.status_code == 200 and response.json() == result
+            assert markdown(response.json()) == md
+            assert result["technical"]["daily"] == [
+                dict(date="2026-11-22", valid=8, success=8, failures=0)
+            ]
+            reports.append((result, md))
+
+    (absent, first), (present, second) = reports
+    assert absent != present, "O parecer omitiu a carga de outubro sem observações"
+    assert absent["technical"]["coverage"][1]["status"] == "missing_file"
+    assert present["technical"]["coverage"][1]["status"] == "no_records"
+    assert "2026-10-01 a 2026-10-31 | Arquivo ausente" in first
+    assert "2026-10-01 a 2026-10-31 | Sem registros do par na rota" in second
+    assert absent["evidence"] == present["evidence"]
+    assert absent["comparisons"] == present["comparisons"]
+    assert absent["technical"]["cohorts"] == present["technical"]["cohorts"]
+    assert present["technical"]["civil"][0]["valid"] is None
+    assert present["evidence"]["T"]["sources"] == [
+        "originais/2026-11_chamadas-entre-instituicoes.zip"
+    ]
+    october = next(
+        s for s in present["sources"] if s["kind"] == "chamadas" and s["mes"] == q.before
+    )
+    assert october["versao"] == 3 and october["sha256"] in second
+    assert october["arquivo"] not in first and october["arquivo"] in second
 
 
 @pytest.mark.anyio

@@ -166,9 +166,21 @@ async def test_demo_parity(tmp_path, capsys):
             assert response.json() == cli
             md = Path(files["md"]).read_text(encoding="utf-8")
             assert cli["technical"]["available"] == (i == 0)
+            september, october, november = cli["technical"]["coverage"]
+            assert september["status"] == "missing_file" and september["sha256"] is None
+            assert (september["start"], september["end"]) == ("2026-09-26", "2026-09-30")
+            assert "2026-09-26 a 2026-09-30 | Arquivo ausente" in md
+            assert (october["version"], november["version"]) == (3, 7)
             if i == 0:
+                assert october["status"] == november["status"] == "observed"
+                assert cli["evidence"]["T"]["sources"] == [october["source"], november["source"]]
                 assert "2026-09-26" in md and "0,126%" in md
                 assert "não aumentou" in md
             else:
+                assert october["status"] == november["status"] == "out_of_scope"
+                assert october["source"] is november["source"] is None
+                assert "T" not in cli["evidence"] and "[T]" not in md
+                assert all(s["kind"] == "funil" for s in cli["sources"])
+                assert md.count("Par fora do recorte") == 2
                 assert "Sem dados técnicos" in md
                 assert "0,126%" not in md and "recorte_btg_nu" not in md
