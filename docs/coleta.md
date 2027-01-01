@@ -38,6 +38,37 @@ O cliente aceita apenas HTTPS no domínio oficial, inclusive após redirecioname
 
 Para testar em outro banco passe o mesmo `--db` à prévia, à sincronização e a `coverage`. Para a API, defina `FLOWWATCH_DB` com o caminho absoluto. O diretório `<banco>.files/coleta/` guarda estado, tentativas parciais, originais ainda sem interpretação e quarentena de pré-validação. As fontes suportadas usam também a estrutura Bronze/Silver. Mantenha banco e pasta juntos. O sistema libera o bloqueio por banco ao encerrar o processo. O DuckDB pode recusar a escrita se outro processo mantiver uma consulta aberta. Nesse caso repita após a leitura.
 
+Se o portal voltar a oferecer uma versão intermediária, confira o hash em `editions` e a data em `collected`. A tentativa atualiza `last_attempt` e, em caso de sucesso, `last_success`. Um ZIP divergente fica em quarentena e uma próxima versão legítima pode ser recebida normalmente. Se a mensagem indicar conflito no próprio histórico, preserve o inventário e ambas as cópias. Compare com o manifesto ou um backup confiável em ambiente separado antes de restaurar a coleção.
+
+### Conferência única de acervo anterior à R06
+
+Na raiz do clone, aponte `$acervo` para uma pasta de originais confiáveis. Repita para o Bronze e para `coleta/originais` de cada acervo legado, se presentes. O comando lê todos os membros sem extraí-los. O primeiro erro interrompe o ensaio. Registre os hashes dos ZIPs conferidos para evitar repetir a varredura em consultas rotineiras.
+
+```powershell
+$acervo = (Resolve-Path ../FlowWatch_Kit_Sprint_02/originais).Path
+@'
+from pathlib import Path
+from zipfile import ZipFile
+import sys
+from flowwatch.full import check_archive_limits
+
+paths = sorted(Path(sys.argv[1]).rglob("*.zip"))
+if not paths:
+    raise SystemExit("Nenhum ZIP encontrado")
+for path in paths:
+    with ZipFile(path) as archive:
+        check_archive_limits(archive)
+        if len(set(archive.namelist())) != len(archive.infolist()):
+            raise SystemExit(f"Membros duplicados em {path}")
+        bad = archive.testzip()
+        if bad is not None:
+            raise SystemExit(f"CRC inválido em {path} / {bad}")
+        print(path.name, len(archive.infolist()), "OK")
+'@ | uv run --locked python - "$acervo"
+```
+
+Em caso de erro, preserve o arquivo e recupere uma cópia íntegra da mesma edição. A conferência do CRC complementa a comparação do SHA-256 com o manifesto. A carga de novas edições já executa a verificação dos membros.
+
 ## Agendador de Tarefas do Windows
 
 O projeto não registra tarefa ao instalar ou testar. O script usa o interpretador da pasta `.venv`, caminhos absolutos e o banco integral padrão. A API pode permanecer desligada. Para validar o script sem baixar ZIPs, execute na raiz do clone

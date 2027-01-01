@@ -59,6 +59,22 @@ Para retomar, verifique `git status -sb`, `git fetch origin` e a CI do SHA publi
 
 O ensaio de recuperação levou 18,34 s. A suíte completa passou nos 176 testes em 78,13 s, com 152 rápidos, 14 do kit 01 e 10 do kit 02, sem pulos. Ruff e formatação aprovados. A CI remota executa os rápidos. Consulte as verificações do PR para o SHA atual. Aguardar revisão conjunta antes de prosseguir.
 
+## Segunda revisão do Bloco B
+
+No commit `88dfc7d`, a reprodução dos sete testes externos deu cinco falhas e dois controles aprovados. Após as correções passaram os sete testes novos e os oito da primeira revisão. Os ensaios de restauração usaram exclusivamente bancos temporários.
+
+| Correção | Commit | Antes e depois |
+| --- | --- | --- |
+| R04 | `f89f229` | Restaurar v1 após v2 e v3 permitia gravar uma v2 divergente e bloquear v4. A v3 foi recuperada, o recebido conflitante foi isolado e a v4 legítima entrou sem intervenção. A v2 idêntica conservou 02/11 em vez de registrar 04/11. Uma data desconhecida continuou nula. |
+| R05 | `6329652` | Três bytes em resposta interrompida seguidos por seis bytes na repetição contavam como seis. Agora o tráfego soma nove e o arquivo final tem seis. |
+| R07 | `e1b999a` | O par com bases CLIENTS gerava 20% e 90%. Agora retorna ausência de cobertura. Na partição mista, iniciador e ecossistema passavam de 35% para 70%. Agora mantêm 50% nos dois meses, assim como o par legítimo. |
+
+Ruff e formatação aprovados. A suíte local passou nos 189 testes em 88,15 s, com 165 rápidos, 14 do kit 01 e 10 do kit 02. Nenhum pulo. A recuperação offline com os quatro originais levou 19,71 s e confirmou quatro revisões sem duplicação e 5.101.906 linhas. Os 12 membros passaram na [conferência de CRC](coleta.md#conferência-única-de-acervo-anterior-à-r06).
+
+Nos bancos temporários dos dois perfis, a comparação com o SQL de `88dfc7d` manteve os quatro pareceres Markdown idênticos. No JSON mudou apenas `queries.funil.sql`. BTG → Nu variou −6,55 p.p. e BTG → Itaú, +8,83 p.p. Das 2.166 observações de 04a, 99 tinham base zero em outubro e 190 em novembro. As etapas 05, 06 e 07 mantiveram 2.166 linhas HYBRID cada.
+
+O PR #3 continua em rascunho para revisão conjunta. A aquisição de ZIP ao vivo continua pendente. O diagnóstico de lacunas por conjunto em consultas com várias famílias fica para F02.13. F02.14 permanece após a revisão dos três blocos.
+
 ## R03 · histórico do Bloco A
 
 Reprodução em `211d95e` com cópias temporárias dos ZIPs e do manifesto. Para Belvo → Dock em outubro e novembro de 2026, corte 500, dois funis e chamadas de novembro geravam o mesmo JSON que a carga com outubro v3 incluído. O teste real falhou antes da correção. A seleção de fontes dependia apenas das datas com registros.
