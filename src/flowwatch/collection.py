@@ -79,7 +79,11 @@ def _load(db, *, check=False):
         row.pop("active", None)
     if db.is_file():
         with duckdb.connect(db, read_only=True) as con:
-            if profile(con) != "integral":
+            current = profile(con)
+            if current is None:
+                # O rollback da primeira carga pode deixar um DuckDB sem tabelas.
+                return state
+            if current != "integral":
                 raise ValueError("A coleta exige banco integral.")
             if check:
                 verify_artifacts(con, db)

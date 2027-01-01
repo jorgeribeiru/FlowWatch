@@ -117,6 +117,26 @@ def test_unknown_dataset_preserved_despite_another_failure(tmp_path):
     assert coverage(db, start="2026-11")["rows"] == []
 
 
+def test_first_rejected_csv_allows_recovery_in_empty_database(tmp_path):
+    db = tmp_path / "new.duckdb"
+    site = Portal(tmp_path)
+    invalid = package(tmp_path, [CALL], header="novo_esquema").split(";")[0]
+    site.files[CALLS] = (tmp_path / invalid).read_bytes(), '"broken"'
+    failure = sync(db, http=site)
+    assert failure["failed"] == 1
+    assert not coverage(db)["rows"][0]["validated"]
+    site.revise(1)
+    assert sync(db, http=site)["rows"][0]["validated"]
+    assert verify(db)["rows"] == 1
+
+
+def test_sync_cannot_replace_demo(local_case, tmp_path):
+    db, _ = local_case
+    with pytest.raises(ValueError, match="banco integral"):
+        sync(db, http=Portal(tmp_path))
+    assert verify(db)["rows"] == 16
+
+
 def test_locks_scope_and_disk_guard(tmp_path, monkeypatch):
     db = tmp_path / "db"
     site = Portal(tmp_path)
