@@ -3,7 +3,7 @@
 import json
 import re
 import time
-from http.client import HTTPException
+from http.client import HTTPException, IncompleteRead
 from pathlib import Path
 from urllib.error import HTTPError, URLError
 from urllib.parse import urlsplit
@@ -119,7 +119,15 @@ class Http:
         self.received_bytes = 0
 
     def _chunks(self, response):
-        while chunk := response.read(CHUNK):
+        while True:
+            try:
+                chunk = response.read(CHUNK)
+            except IncompleteRead as exc:
+                # O corpo parcial chegou pela rede, mas não integra o prefixo gravado.
+                self.received_bytes += len(exc.partial)
+                raise
+            if not chunk:
+                return
             self.received_bytes += len(chunk)
             yield chunk
 

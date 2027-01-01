@@ -2,6 +2,7 @@
 
 import io
 from email.message import Message
+from http.client import HTTPResponse
 from urllib.error import HTTPError
 from urllib.request import Request
 
@@ -90,6 +91,22 @@ def test_revalidation_requires_strong_etag(tmp_path):
     assert not part.exists()
     assert http.download(URL, part, etag='W/"v2"')["size"] == 3
     assert not requests[1].has_header("If-none-match")
+
+
+@pytest.mark.parametrize("chunk", [2, 1024])
+def test_count_partial_http_body_once_on_retry(tmp_path, monkeypatch, chunk):
+    class Socket:
+        def makefile(self, mode):
+            return io.BytesIO(b"HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n3\r\nabc\r\n")
+
+    monkeypatch.setattr(transfer, "CHUNK", chunk)
+    broken = HTTPResponse(Socket())
+    broken.begin()
+    http, requests, delays = simulated(broken, Response(b"abcdef", Content_Length=6))
+    part = tmp_path / "edicao.part"
+    assert http.download(URL, part)["size"] == 6
+    assert len(requests) == 2 and delays == [1]
+    assert http.received_bytes == 9 and part.read_bytes() == b"abcdef"
 
 
 def test_interruption_resumes_in_another_run(tmp_path):
