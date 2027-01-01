@@ -1,17 +1,34 @@
 # Contrato local v1
-Python 3.12, DuckDB. Erros de entrada e de cobertura do funil levantam ValueError com motivo. Sem efeito lateral na importação de módulos. Usar parâmetros SQL. Resultados são dicts serializáveis em JSON estrito, sem relógio. Datas ISO, meses AAAA-MM, taxas como frações e efeitos em pontos percentuais.
 
-## Ingestão
-flowwatch.ingest.load(data_dir: Path, db: Path) -> list[dict] recebe entrada/ e retorna metadados ativos. flowwatch.ingest.sources(con) -> list[dict] retorna os mesmos metadados ordenados, com chaves kind ("funil" ou "chamadas"), mes, versao (inteiro), arquivo (caminho relativo), sha256, bytes, linhas, cobertura. O manifesto de fontes e SHA256SUMS estão ao lado de entrada/. Revisões atômicas e idempotentes.
-Views funil e chamadas mostram apenas partições ativas. Colunas originais do CSV mais versao (inteiro). Texto salvo data (DATE), requisicoes e chamadas (BIGINT), ordem_da_etapa (inteiro). Manter todas as linhas de chamadas. Classe vazia nos sucessos.
+Python 3.12 e DuckDB. Os resultados usam JSON estrito, datas ISO, meses AAAA-MM, taxas como frações e efeitos em pontos percentuais. Não há relógio de execução no resultado comparável. Os índices 0 e 1 correspondem a antes e depois. Taxas indefinidas são nulas e têm motivo. Os filtros inválidos geram `ValueError` e a ausência de funil gera sua subclasse `MissingCoverage`.
+
+## Ingestão e versões
+
+`flowwatch.ingest.load(data_dir, db)` recebe dois caminhos, o diretório de entrada e o arquivo DuckDB. Retorna a lista ordenada de metadados ativos, também acessível com `flowwatch.ingest.sources(con)`. As chaves são `kind`, `mes`, `versao`, `arquivo`, `sha256`, `bytes`, `linhas`, `cobertura`, `cliente_id` e `servidor_id`. Os dois IDs delimitam o recorte de chamadas. O funil integral deixa esses campos nulos no catálogo.
+
+O SHA256SUMS e a pasta fontes ficam ao lado de entrada. O hash do CSV é distinto do hash do ZIP original. A confiança inicial depende do kit preservado. Alterar conteúdo e manifesto não transforma a edição em uma fonte autenticada.
+
+- A transação valida todo o lote antes do commit. A chave de revisão é conjunto, mês e versão. Conteúdo diferente sob a mesma chave já carregada causa erro. A maior versão aprovada é a ativa.
+- As views `funil` e `chamadas` mostram as colunas originais mais `versao`. Contagens usam BIGINT, datas usam DATE, ordem e versão usam INTEGER. Os demais campos são textuais. A classe é nula nos sucessos.
+- O funil exige unicidade por versão, mês, fluxo, iniciador, detentor e etapa. Nas chamadas, preservar a multiplicidade evita apagar chamadas válidas com chaves aparentes repetidas. O contrato atual admite um recorte por mês, com um par de instituições.
 
 ## Análise
-flowwatch.analysis.analyze(con, q: flowwatch.contracts.Query) -> dict. A conexão DuckDB é aberta pelo chamador. Retornar os blocos abaixo. Índices 0 e 1 sempre antes e depois. Usar null e motivo para indefinições. A camada de serviço adiciona filtros, fontes e parecer.
-- comparisons mapeia pair, initiator, without_server, others_to_server, ecosystem, without_pair para {periods: [{n,y,rate,stages}, ...], delta_pp, delta_y, relative_change}. n é 04a, y é 10, stages mapeia código para contagem. relative_change é variação relativa da taxa.
-- ranking contém rows (lista de {id,name,n0,n1,y0,y1,rate0,rate1,weight0,weight1,rate_pp,mix_pp}, residual com id "other"), coverage [frações], rate_pp e mix_pp totais, cutoff.
-- stages lista {id,name,05,06,07} para detentores no corte, valores em variação de alcance em p.p.
-- volume contém periods [{start,end,weeks,n_week,y_week},...], expected, difference (observado menos esperado), duration, intensity e conversion em contagens da etapa 10.
-- technical contém available (bool), reason, daily [{date,valid,success,failures}], civil, cohorts e comparable (três listas de duas janelas {start,end,valid,success,failures,missing}, missing lista de datas ausentes). Se ausente, listas vazias. comparable usa os últimos 28 dias de cada coorte.
-- queries mapeia identificadores de consultas para SQL e parâmetros efetivamente usados, para referência no parecer.
+
+`flowwatch.analysis.analyze(con, q)` recebe uma conexão aberta pelo chamador e um objeto `Query(client, server, before, after, cutoff=500)`. O fluxo é pagamento. A aplicação valida UUIDs canônicos, ordem dos meses e corte inteiro positivo.
+
+| Bloco | Conteúdo |
+| --- | --- |
+| `comparisons` | Seis grupos com `periods`, `delta_pp`, `delta_y`, `relative_change` da taxa e `reach_delta_pp` por etapa. Em cada período, n corresponde a 04a e y a 10. |
+| `ranking` | Linhas por ID com contagens, taxas, pesos e efeitos de taxa e composição. Inclui corte, cobertura e totais. O residual usa o ID `other` quando existente. |
+| `stages` | Contagens por período e variação do alcance de 05, 06 e 07 em p.p. para os detentores no corte. |
+| `volume` | Janelas, semanas e médias semanais. Duração, intensidade e conversão em contagens da etapa 10. A diferença é observado menos esperado. |
+| `technical` | Disponibilidade, motivo, série diária, meses civis, coortes e janelas de 28 dias. Datas faltantes constam em `missing`. Somente coortes completas permitem comparar com 01 e 02. |
+| `queries` | SQL e parâmetros executados sobre as views ativas. As consultas de funil e chamadas agregam separadamente para evitar multiplicação de contagens. |
+
 ## Aplicação
-flowwatch.service.investigate(db: Path, q: Query) retorna os blocos acima com filters, sources, evidence, narrative e schema_version. CLI uv run flowwatch load --data-dir DIR, investigate --client UUID --server UUID --before AAAA-MM --after AAAA-MM, verify --db PATH e demo --data-dir DIR. Todas aceitam --db, investigações aceitam --cutoff e --output-dir. verify confere a base local. Testes reais via FLOWWATCH_KIT apontando à raiz do kit.
+
+`flowwatch.service.investigate(db, q)` reúne esses blocos, `filters`, nomes, `sources`, `evidence`, `narrative` e `schema_version`. O Markdown é uma renderização desse resultado. A API abre o banco em modo de leitura e usa o mesmo serviço.
+
+Para auditar um número, siga `evidence.F1.result` até `/comparisons/pair`. Em `periods[1]`, leia y e n. Aplique a fórmula de F1. Resolva os nomes de arquivos de F1 no catálogo `sources` para localizar versões e hashes. A consulta correspondente está em `queries.funil`, campos `sql` e `params`. Para refazer o cálculo depois de uma revisão do portal, reconstrua a base em outro caminho com o kit da edição original.
+
+Veja os [comandos da CLI, da API e dos testes](../README.md).

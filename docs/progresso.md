@@ -17,5 +17,18 @@ Em `../FlowWatch_Kit_Sprint_01`, o SHA256SUMS identifica os CSVs e o manifesto. 
 | F02.3 | 00e82ff | Calendário e substituição sequencial testados |
 | F02.4 | 00e82ff | Reconciliação de 61 dias, ausência na primeira janela e Itaú sem chamadas |
 | F02.5 | 86ad1ab e 62ba5df | CLI e relatório com consulta auditável. Reimportação e reconstrução sem gabaritos |
+| F03.1 | cbd1dd4 | API de leitura com quatro rotas GET e resultado idêntico ao da CLI |
 
-Último ensaio do núcleo no diretório de desenvolvimento, 39 testes rápidos e 10 reais passaram. Próxima verificação em cópia limpa antes de habilitar F03.1. Nenhum resultado da CI remota confirmado.
+## Verificação em 01/01/2027
+
+- Clone local limpo em 6625cd9 com Python 3.12.16. Passaram 39 testes rápidos e 10 reais antes da API. Ruff e demonstração aprovados.
+- Novo clone local em cbd1dd4 com `uv sync --locked`. Ruff passou em 21 arquivos. Passaram 42 testes rápidos, 11 com o kit e 53 na suíte conjunta, sem pulos. O núcleo sem grupos opcionais reconstruiu a base e gerou JSON e Markdown idênticos byte a byte para os dois pares.
+- Servidor Uvicorn em loopback, encerrado após o ensaio. Saúde e consultas dos dois pares retornaram 200. Comparações, ranking e investigação conferiram com a CLI. Testes incluem filtros inválidos, funil ausente, banco ausente e método de escrita rejeitado.
+- Revisão independente sem bloqueios. Conferência adicional por SQL de 34 pares, um por iniciador com dados nos dois meses, com corte 1.
+- Nenhuma execução remota de CI confirmada. A branch remota foi observada em a08aa3a após um envio de autoria não determinada. Conferir divergência antes de publicar.
+
+## Retomada
+
+Confira `git status -sb`, `git log --oneline main..HEAD` e `git diff --check main`. Reproduza a demonstração e a suíte do README com o kit externo. O núcleo está pronto para revisão de PR. As chamadas cobrem só BTG para Nu e faltam cinco dias para fechar outubro. Atribuição causal continua fora do alcance.
+
+A próxima entrega planejada é F03.2, interpretação de perguntas com papéis explícitos ou esclarecimento de ambiguidade e ferramentas permitidas. Não há provedor de IA, interface web ou infraestrutura provisionada nesta etapa.
