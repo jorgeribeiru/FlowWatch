@@ -16,7 +16,14 @@ from urllib.parse import urlsplit
 
 import duckdb
 
-from .full import _hash, check_archive_limits, inspect_original, load_full, verify_artifacts
+from .full import (
+    _hash,
+    check_archive_limits,
+    has_payment_data,
+    inspect_original,
+    load_full,
+    verify_artifacts,
+)
 from .ingest import KINDS, sources
 from .portal import MONTH, SLUG, discover
 from .profiles import profile
@@ -87,6 +94,16 @@ def _load(db, *, check=False):
                 raise ValueError("A coleta exige banco integral.")
             if check:
                 verify_artifacts(con, db)
+            payments = {}
+            if con.sql(
+                "SELECT 1 FROM information_schema.tables WHERE table_name='indicadores_revisao'"
+            ).fetchone():
+                payments = dict(
+                    con.sql("""
+                        SELECT sha256, pagamento FROM indicadores_revisao
+                        JOIN fontes_ativas USING (kind, mes, versao, sha256)
+                    """).fetchall()
+                )
             for s in sources(con):
                 dataset = DATASETS[s["kind"]]
                 key = f"{s['mes']}_{dataset}"
@@ -96,7 +113,11 @@ def _load(db, *, check=False):
                         dataset=dataset, month=s["mes"], themes=[], status="validated", reason=None
                     ),
                 )
+                payment = payments.get(s["sha256"])
+                if payment is None:
+                    payment = has_payment_data(con, s["kind"], _store(db) / s["parquet"])
                 row["active"] = dict(
+                    payment=payment,
                     version=s["versao"],
                     dados_ate=s["dados_ate"],
                     sha256=s["sha256"],
@@ -123,16 +144,23 @@ def coverage(db: Path, *, dataset=None, start=None, end=None):
         if active:
             if row["dataset"] == "funil-de-conversao":
                 metrics = ["stages"]
-                if _closed(until):
+                if active["payment"] and _closed(until):
                     metrics.append("payment_conversion")
             else:
-                metrics = ["volumes", "payment_calls"]
+                metrics = ["volumes"]
+                if active["payment"]:
+                    metrics.append("payment_calls")
+        preserved = bool(edition) and (_store(db) / edition["path"]).is_file()
+        for original in row.get("editions", {}).values():
+            original["preserved"] = (_store(db) / original["path"]).is_file()
+        if row["status"] == "preserved" and not preserved:
+            row.update(status="failed", reason="Original local ausente")
         result.append(
             {
                 **row,
                 "scope": "integral",
                 "validated": bool(active),
-                "preserved": bool(edition) and (_store(db) / edition["path"]).is_file(),
+                "preserved": preserved,
                 "version": edition.get("version"),
                 "dados_ate": until,
                 "last_success": row.get("last_success") or edition.get("collected"),
@@ -141,8 +169,40 @@ def coverage(db: Path, *, dataset=None, start=None, end=None):
             }
         )
     return dict(
-        profile="integral", checked_at=state.get("checked_at"), issues=state["issues"], rows=result
+        profile="integral",
+        checked_at=state.get("checked_at"),
+        rows=result,
+        **_diagnose(result, dataset, start, end, state["issues"]),
     )
+
+
+def _diagnose(rows, dataset, start, end, issues):
+    """Descrever faixas sem registro sem criar competências no catálogo."""
+    if not (start or end):
+        return dict(issues=issues)
+    diagnostics = list(issues)
+    requested = dict(dataset=dataset, start=start, end=end)
+    if not rows:
+        diagnostics.append(
+            f"Sem registro no inventário para {dataset or 'todos os conjuntos'} "
+            f"de {start or 'início'} a {end or 'fim'}."
+        )
+    elif start and end:
+
+        def ordinal(month):
+            return int(month[:4]) * 12 + int(month[5:]) - 1
+
+        def label(n):
+            return f"{n // 12:04d}-{n % 12 + 1:02d}"
+
+        cursor = ordinal(start)
+        for month in [*sorted({ordinal(row["month"]) for row in rows}), ordinal(end) + 1]:
+            if cursor < month:
+                diagnostics.append(
+                    f"Sem registro no inventário de {label(cursor)} a {label(month - 1)}."
+                )
+            cursor = month + 1
+    return dict(requested=requested, issues=diagnostics)
 
 
 def _closed(until):
@@ -172,6 +232,7 @@ def _selected(row, dataset, start, end):
 
 def _plan(db, http, state, dataset, start, end, recheck_known):
     found = discover(http)
+    state["issues"] = found["issues"]
     items = {f"{r['month']}_{r['dataset']}": r for r in found.pop("items")}
     for key, old in state["rows"].items():
         item = items.setdefault(
@@ -210,7 +271,7 @@ def _plan(db, http, state, dataset, start, end, recheck_known):
         unknown_sizes=sizes.count(None),
         known_bytes=sum(size or 0 for size in sizes),
         free_bytes=shutil.disk_usage(parent).free,
-    )
+    ) | _diagnose(scope, dataset, start, end, found["issues"])
 
 
 def _publish(path, db, item, digest, *, recovery=None):
@@ -299,6 +360,8 @@ def _recover(db, row):
 
 def _collect(db, http, item, row, part, output):
     previous = row.get("original") or row.get("active")
+    if previous and item["dataset"] not in KINDS and not (_store(db) / previous["path"]).is_file():
+        previous = None
     etag = None
     if previous and previous["origin"] == item["url"]:
         if _hash(_store(db) / previous["path"]) != previous["sha256"]:
@@ -354,7 +417,7 @@ def sync(
     with _lock(folder):
         state = _load(db, check=True)
         plan = _plan(db, http, state, dataset, start, end, recheck_known)
-        state.update(issues=plan["issues"], checked_at=_now())
+        state.update(checked_at=_now())
         output = dict(
             files=plan["files"],
             downloaded_bytes=0,

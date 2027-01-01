@@ -23,6 +23,13 @@ class Filters(BaseModel):
     cutoff: int = Field(default=500, gt=0)
 
 
+class CoverageFilters(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    dataset: str | None = None
+    start: str | None = None
+    end: str | None = None
+
+
 class CatalogFilters(BaseModel):
     model_config = ConfigDict(extra="forbid")
     client: str | None = None
@@ -47,11 +54,9 @@ def create_app(db: Path | None = None) -> FastAPI:
             raise HTTPException(503, unavailable) from exc
 
     @app.get("/coverage")
-    def collection_status(
-        dataset: str | None = None, start: str | None = None, end: str | None = None
-    ) -> dict:
+    def collection_status(filters: Annotated[CoverageFilters, Query()]) -> dict:
         try:
-            return coverage(path, dataset=dataset, start=start, end=end)
+            return coverage(path, **filters.model_dump())
         except ValueError as exc:
             raise HTTPException(422, str(exc)) from exc
         except (OSError, duckdb.Error) as exc:

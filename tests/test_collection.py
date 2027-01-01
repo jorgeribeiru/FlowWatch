@@ -10,13 +10,14 @@ from zipfile import ZipFile
 import duckdb
 import httpx
 import pytest
-from test_full import CALL, CALLS, package
+from test_full import CALL, CALLS, FINISH, FUNNEL, PAYMENT, manifest, package
 
 from flowwatch.api import create_app
 from flowwatch.cli import main
 from flowwatch.collection import _lock, coverage, sync
+from flowwatch.full import load_full
 from flowwatch.portal import HOME
-from flowwatch.service import verify
+from flowwatch.service import catalog, verify
 
 
 class Portal:
@@ -175,6 +176,10 @@ def test_unknown_dataset_preserved_despite_another_failure(tmp_path):
     again = sync(db, http=site, dataset="outro")
     assert again["unchanged"] == 1 and again["downloaded_bytes"] == other.stat().st_size
     assert len(list(tmp_path.glob("*.files/coleta/originais/*.zip"))) == 1
+    (tmp_path / "collection.duckdb.files" / row["original"]["path"]).unlink()
+    missing = coverage(db, dataset="outro")["rows"][0]
+    assert missing["status"] == "failed" and not missing["preserved"]
+    assert sync(db, http=site, dataset="outro")["rows"][0]["preserved"]
     site.fail.clear()
     sync(db, http=site, dataset=CALLS)
     assert len(coverage(db)["rows"]) == 2
@@ -216,6 +221,96 @@ def test_locks_scope_and_disk_guard(tmp_path, monkeypatch):
 @pytest.fixture
 def anyio_backend():
     return "asyncio"
+
+
+@pytest.mark.anyio
+async def test_indicators_require_payment_data_and_follow_the_active_revision(tmp_path, capsys):
+    db = tmp_path / "indicadores.duckdb"
+    steps = [
+        row.replace(",pagamento,", ",compartilhamento-de-dados,").replace("PAYMENTS", "CLIENTS")
+        for row in (PAYMENT, FINISH)
+    ]
+    calls = CALL.replace("/rota", "/payments/v5/consents")
+    manifest(
+        tmp_path,
+        package(tmp_path, steps, kind=FUNNEL),
+        package(tmp_path, [calls.replace("pcm_reports_payments", "pcm_reports_clients")]),
+    )
+    load_full(tmp_path, db)
+    assert not catalog(db, "stages", {"flow": "pagamento"})["rows"]
+    assert not catalog(db, "volumes", {"base": "pcm_reports_payments"})["rows"]
+    assert main(["coverage", "--db", str(db)]) == 0
+    cli = json.loads(capsys.readouterr().out)
+    assert [r["indicators"] for r in cli["rows"]] == [["volumes"], ["stages"]]
+    async with httpx.AsyncClient(
+        transport=httpx.ASGITransport(app=create_app(db)), base_url="http://local"
+    ) as api:
+        assert (await api.get("/coverage")).json() == cli
+        assert (await api.get("/coverage?strat=2026-10")).status_code == 422
+
+    manifest(
+        tmp_path,
+        package(tmp_path, [CALL], version=2),
+        package(tmp_path, [PAYMENT, FINISH], kind=FUNNEL, version=2),
+    )
+    load_full(tmp_path, db)
+    assert [r["indicators"] for r in coverage(db)["rows"]] == [["volumes"], ["stages"]]
+
+    steps = [PAYMENT[:-1] + "2", FINISH.replace("PAYMENTS", "PAYMENTS/SECURITY")]
+    manifest(
+        tmp_path,
+        package(tmp_path, [calls], version=3),
+        package(tmp_path, steps, kind=FUNNEL, version=3),
+    )
+    load_full(tmp_path, db)
+    expected = [["volumes", "payment_calls"], ["stages", "payment_conversion"]]
+    assert [r["indicators"] for r in coverage(db)["rows"]] == expected
+    with duckdb.connect(db) as con:
+        con.execute("DROP TABLE indicadores_revisao")
+    assert [r["indicators"] for r in coverage(db)["rows"]] == expected
+    load_full(tmp_path, db)
+    with duckdb.connect(db) as con:
+        assert con.sql("SELECT count(*) FROM indicadores_revisao").fetchone() == (2,)
+        con.sql("UPDATE revisoes_integrais SET dados_ate='2026-10-12' WHERE kind='funil'")
+    assert [r["indicators"] for r in coverage(db)["rows"]] == [expected[0], ["stages"]]
+
+
+@pytest.mark.anyio
+async def test_missing_interval_diagnostic_and_preserved_history(tmp_path, capsys, monkeypatch):
+    class January:
+        def page(self, url):
+            return (
+                '<select name="mes"><option selected value="2027-01"></option></select>'
+                '<li data-mes-em-curso="true" data-conjunto="funil-de-conversao"></li>'
+            )
+
+    db = tmp_path / "isolado.duckdb"
+    monkeypatch.setattr("flowwatch.collection.Http", January)
+    filters = dict(dataset=FUNNEL, start="2026-10", end="2026-11")
+    args = ["--db", str(db), "--dataset", FUNNEL, "--start", "2026-10", "--end", "2026-11"]
+    assert main(["sync", *args, "--preview"]) == 2
+    plan = json.loads(capsys.readouterr().out)
+    assert plan["months"] == ["2027-01"] and not plan["items"] and not db.exists()
+    assert main(["sync", *args]) == 2
+    result = json.loads(capsys.readouterr().out)
+    assert result["requested"] == plan["requested"] == filters
+    assert result["files"] == result["downloaded_bytes"] == 0
+    assert result["issues"] == plan["issues"] and result["issues"]
+    assert main(["coverage", *args]) == 0
+    cli = json.loads(capsys.readouterr().out)
+    assert cli["issues"] == result["issues"] and not cli["rows"]
+    assert not coverage(db)["issues"]
+    async with httpx.AsyncClient(
+        transport=httpx.ASGITransport(app=create_app(db)), base_url="http://local"
+    ) as api:
+        assert (await api.get("/coverage", params=filters)).json() == cli
+    manifest(tmp_path, package(tmp_path, [PAYMENT, FINISH], kind=FUNNEL))
+    load_full(tmp_path, db)
+    local = sync(db, **filters)
+    [row] = local["rows"]
+    assert local["pending"] == 1 and row["preserved"] and row["validated"]
+    assert not row["listed"] and row["status"] == "unavailable"
+    assert "2026-11" in local["issues"][0] and "2026-10" not in local["issues"][0]
 
 
 @pytest.mark.anyio
@@ -273,12 +368,23 @@ def test_offline_history_with_real_archives(tmp_path):
     db = tmp_path / "offline.duckdb"
     site = LocalPortal()
     preview = sync(db, http=site, preview=True)
+    backup = tmp_path / "outubro.duckdb"
+    assert sync(db, http=site, end="2026-10")["changed"] == 2
+    shutil.copyfile(db, backup)
     first = sync(db, http=site)
-    assert preview["files"] == first["changed"] == 4
+    assert preview["files"] == 4 and first["changed"] == first["unchanged"] == 2
     assert preview["known_bytes"] == first["downloaded_bytes"] == 92_774_338
     assert all(r["validated"] and r["preserved"] and r["indicators"] for r in first["rows"])
     assert verify(db)["rows"] == 5_101_906
     replay = sync(db, http=site)
     assert replay["unchanged"] == 4 and not replay["changed"]
     assert all(len(r["editions"]) == 1 for r in replay["rows"])
-    assert verify(db)["rows"] == 5_101_906
+    expected = verify(db)
+    assert expected["rows"] == 5_101_906
+    shutil.copyfile(backup, db)
+    recovered = sync(db, http=site)
+    assert recovered["recovered"] == 2 and not recovered["failed"]
+    assert verify(db) == expected
+    assert sync(db, http=site)["unchanged"] == 4
+    with duckdb.connect(db, read_only=True) as con:
+        assert con.sql("SELECT count(*) FROM revisoes_integrais").fetchone() == (4,)

@@ -263,6 +263,20 @@ def _manifest(root):
         raise ValueError("Manifesto vazio")
 
 
+def has_payment_data(con, kind, parquet):
+    """Medir a disponibilidade na partição sem inferir cobertura para todos os pares."""
+    if kind == "funil":
+        query = """SELECT 1 FROM read_parquet(?)
+                   WHERE fluxo='pagamento' AND base IN ('PAYMENTS','PAYMENTS/SECURITY')
+                   GROUP BY cliente_id, servidor_id
+                   HAVING max(requisicoes) FILTER (etapa='04a') > 0
+                      AND count(*) FILTER (etapa='10') > 0"""
+    else:
+        query = """SELECT 1 FROM read_parquet(?)
+                   WHERE base='pcm_reports_payments' AND endpoint='/payments/v5/consents'"""
+    return con.execute(f"SELECT EXISTS ({query})", [str(parquet)]).fetchone()[0]
+
+
 def _prepare(con, root, store, work, meta):
     original = work / "original.zip"
     source = root / meta["arquivo"]
@@ -397,6 +411,16 @@ def load_full(root: Path, db: Path, *, collected_at: str | None = None) -> list[
                     else:
                         src.rename(dest)
                 active = sources(con)
+                # Incluir partições legadas na primeira carga após a atualização.
+                for kind, month, version, digest, parquet in con.sql("""
+                    SELECT kind, mes, versao, sha256, parquet FROM fontes_ativas
+                    ANTI JOIN indicadores_revisao USING (kind, mes, versao, sha256)
+                """).fetchall():
+                    payment = has_payment_data(con, kind, store / parquet)
+                    con.execute(
+                        "INSERT INTO indicadores_revisao VALUES (?, ?, ?, ?, ?)",
+                        [kind, month, version, digest, payment],
+                    )
                 _publish(con, store, active)
                 con.commit()
                 return active
