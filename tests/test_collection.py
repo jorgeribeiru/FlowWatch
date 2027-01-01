@@ -68,6 +68,14 @@ def test_restore_republishes_latest_local_revision(tmp_path, monkeypatch, respon
         original = sync(db, http=site)["rows"][0]["original"]
     if response == "200":
         site.files[CALLS] = site.files[CALLS][0], None
+        # Antes da R04 a data ficava somente na fotografia da fonte ativa.
+        sync(db, http=site)
+        path = tmp_path / "base.duckdb.files/coleta/estado.json"
+        state = json.loads(path.read_text(encoding="utf-8"))
+        [row] = state["rows"].values()
+        for edition in [row["original"], *row["editions"].values()]:
+            del edition["collected"]
+        path.write_text(json.dumps(state), encoding="utf-8")
     elif response == "older":
         site.files[CALLS] = first
     elif response == "offline":
@@ -115,6 +123,25 @@ def test_failed_recovery_keeps_previous_edition_and_rejects_same_version_conflic
     conflict = sync(db, http=site)
     assert conflict["failed"] == 1 and "sem mudança de versão" in conflict["rows"][0]["reason"]
     assert verify(db)["rows"] == 2 and path.read_bytes() == saved
+
+
+def test_restore_refuses_conflicting_history_before_advancing(tmp_path):
+    db = tmp_path / "base.duckdb"
+    backup = tmp_path / "antes.duckdb"
+    site = Portal(tmp_path)
+    old = sync(db, http=site)["rows"][0]["original"]
+    shutil.copyfile(db, backup)
+    site.revise(2)
+    sync(db, http=site)
+    shutil.copyfile(backup, db)
+    path = tmp_path / "base.duckdb.files/coleta/estado.json"
+    state = json.loads(path.read_text(encoding="utf-8"))
+    [row] = state["rows"].values()
+    row["editions"][old["sha256"]]["sha256"] = "0" * 64
+    path.write_text(json.dumps(state), encoding="utf-8")
+    result = sync(db, http=site)
+    assert result["failed"] == 1 and "Conflito" in result["rows"][0]["reason"]
+    assert result["recovered"] == 0 and verify(db)["rows"] == 1
 
 
 def test_preview_revisions_rollbacks_and_unavailable_month(tmp_path):

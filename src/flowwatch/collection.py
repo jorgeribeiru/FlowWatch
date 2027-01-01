@@ -81,9 +81,14 @@ def _load(db, *, check=False):
     state = (
         json.loads(path.read_text(encoding="utf-8")) if path.exists() else dict(rows={}, issues=[])
     )
-    # O estado da publicação sempre vem do banco atual, inclusive após restauração.
+    # Estados anteriores à R04 guardavam a data somente na fotografia da fonte ativa.
+    # Aproveitar a data documentada sem assumir que a edição continua publicada.
     for row in state["rows"].values():
-        row.pop("active", None)
+        cached = row.pop("active", None)
+        if cached and cached.get("collected"):
+            for edition in [*row.get("editions", {}).values(), row.get("original")]:
+                if edition and edition["sha256"] == cached["sha256"]:
+                    edition.setdefault("collected", cached["collected"])
     if db.is_file():
         with duckdb.connect(db, read_only=True) as con:
             current = profile(con)
@@ -345,9 +350,11 @@ def _recover(db, row):
     if not editions:
         return False
     latest = max(editions, key=lambda e: e["version"])
+    revisions = {}
+    for edition in editions + ([active] if active else []):
+        if revisions.setdefault(edition["version"], edition["sha256"]) != edition["sha256"]:
+            raise ValueError("Conflito entre edições da mesma versão")
     if active and active["version"] >= latest["version"]:
-        if active["version"] == latest["version"] and active["sha256"] != latest["sha256"]:
-            raise ValueError("Conflito entre a edição ativa e a preservada na mesma versão")
         return False
     source = _store(db) / latest["path"]
     item = dict(dataset=row["dataset"], month=row["month"], url=latest["origin"])
