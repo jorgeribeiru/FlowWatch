@@ -11,7 +11,7 @@ flowwatch.analysis.analyze(con, q: flowwatch.contracts.Query) -> dict. A conexã
 - ranking contém rows (lista de {id,name,n0,n1,y0,y1,rate0,rate1,weight0,weight1,rate_pp,mix_pp}, residual com id "other"), coverage [frações], rate_pp e mix_pp totais, cutoff.
 - stages lista {id,name,05,06,07} para detentores no corte, valores em variação de alcance em p.p.
 - volume contém periods [{start,end,weeks,n_week,y_week},...], expected, difference (observado menos esperado), duration, intensity e conversion em contagens da etapa 10.
-- technical contém available (bool), reason, daily [{date,valid,success,failures}], civil, cohorts e comparable (três listas de duas janelas {start,end,valid,success,failures,missing}, missing lista de datas ausentes). Se ausente, listas vazias. comparable usa os últimos 28 dias de cada coorte. 
+- technical contém available (bool), reason, daily [{date,valid,success,failures}], civil, cohorts e comparable (três listas de duas janelas {start,end,valid,success,failures,missing}, missing lista de datas ausentes). Se ausente, listas vazias. comparable usa os últimos 28 dias de cada coorte.
 - queries mapeia identificadores de consultas para SQL e parâmetros efetivamente usados, para referência no parecer.
 ## Aplicação
 flowwatch.service.investigate(db: Path, q: Query) retorna os blocos acima com filters, sources, evidence, narrative e schema_version. CLI uv run flowwatch load --data-dir DIR, investigate --client UUID --server UUID --before AAAA-MM --after AAAA-MM, verify --db PATH e demo --data-dir DIR. Todas aceitam --db, investigações aceitam --cutoff e --output-dir. verify confere a base local. Testes reais via FLOWWATCH_KIT apontando à raiz do kit.

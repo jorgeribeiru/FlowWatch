@@ -71,6 +71,12 @@ def _comparison(before: dict, after: dict) -> dict:
     delta = r1 - r0 if None not in (r0, r1) else None
     return dict(
         periods=[a, b],
+        reach_delta_pp={
+            k: 100 * (after[k] / b["n"] - before[k] / a["n"])
+            if a["n"] and b["n"] and k in before and k in after
+            else None
+            for k in (*REACH, "09a")
+        },
         delta_pp=100 * delta if delta is not None else None,
         delta_y=b["y"] - a["y"] if before and after else None,
         relative_change=delta / r0 if r0 and delta is not None else None,
