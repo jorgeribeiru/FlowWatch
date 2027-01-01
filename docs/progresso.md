@@ -42,6 +42,23 @@ A descoberta levou 1,001 s. A prévia levou 0,858 s e encontrou 0 links, com 73.
 
 Para retomar, verifique `git status -sb`, `git fetch origin` e a CI do SHA publicado. Consulte o [contrato](contrato.md), rode a prévia e confira a disponibilidade real antes de novo download. Aguardar revisão do Bloco B. Permanecem pendentes a validação de uma transferência ao vivo, o Bloco C e a F02.14.
 
+## Revisão independente do Bloco B · R04 a R07
+
+[PR #3 em rascunho](https://github.com/jorgeribeiru/FlowWatch/pull/3). Oito testes externos executados antes das mudanças sobre `a197770` deram sete falhas e um controle aprovado. Os mesmos oito passaram após as correções, incluindo o controle v1, v2 e repetição. Os cenários integram os testes permanentes do repositório.
+
+| Correção | Commits | Problema reproduzido e garantia verificada |
+| --- | --- | --- |
+| R04 | `10b7c8b`, `450a157` | A restauração mantinha a v1 com resposta 304 ou nova transferência. A v2 íntegra volta a ser publicada mesmo com servidor oferecendo a v1 ou sem link. A origem e a data conhecida sobrevivem à restauração. Conflitos e danos ficam explícitos. |
+| R05 | `8aae947` | A faixa ausente ou divergente provocava repetição de `bytes=3-`. O controle inválido é descartado e o próximo GET pode ser integral. Três bytes recebidos na retomada de um arquivo de seis contam como três. |
+| R06 | `99e9460` | A alteração de um byte do JSONL passava com CSV válido. O CRC e os limites de expansão protegem a carga automática e por manifesto. A v1 continua ativa e a v2 danificada fica isolada com motivo. |
+| R07 | `46c676a` | Um mês só de clientes habilitava indicadores de pagamento. Agora ficam apenas etapas e volumes. Intervalos ausentes têm diagnóstico, histórico local continua visível e `strat` resulta em 422. CLI, JSON e API conferidos. |
+
+**Portal em 01/01/2027.** Descoberta em 0,980 s e prévia isolada em 0,822 s, com 72.760.885.248 bytes livres. Apenas janeiro de 2027, 15 conjuntos e 64 associações. Nenhum link ZIP anunciado. A aquisição de uma edição diretamente do portal continua pendente.
+
+**Ensaio offline.** Transporte simulado com os quatro originais do kit integral. Carga de outubro, cópia do DuckDB temporário, inclusão de novembro, repetição e restauração da cópia de outubro. A sincronização recuperou as duas partições de novembro. A repetição seguinte manteve quatro revisões, as mesmas fontes e 5.101.906 linhas.
+
+O ensaio de recuperação levou 18,34 s. A suíte completa passou nos 176 testes em 78,13 s, com 152 rápidos, 14 do kit 01 e 10 do kit 02, sem pulos. Ruff e formatação aprovados. A CI remota executa os rápidos. Consulte as verificações do PR para o SHA atual. Aguardar revisão conjunta antes de prosseguir.
+
 ## R03 · histórico do Bloco A
 
 Reprodução em `211d95e` com cópias temporárias dos ZIPs e do manifesto. Para Belvo → Dock em outubro e novembro de 2026, corte 500, dois funis e chamadas de novembro geravam o mesmo JSON que a carga com outubro v3 incluído. O teste real falhou antes da correção. A seleção de fontes dependia apenas das datas com registros.
