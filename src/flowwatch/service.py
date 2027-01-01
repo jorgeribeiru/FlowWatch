@@ -1,6 +1,8 @@
 """Casos de uso comuns à CLI e aos consumidores de leitura."""
 
 from dataclasses import asdict
+from datetime import date, timedelta
+from itertools import batched
 from pathlib import Path
 
 import duckdb
@@ -58,24 +60,60 @@ def verify(db: Path) -> dict:
         return {"rows": sum(row[-1] for row in counts), "sources": manifest}
 
 
+def _call_coverage(result: dict, active: list[dict]) -> list[dict]:
+    """Unir os dois intervalos de CALLS_SQL, sem preencher o espaço entre eles."""
+    client, server, *bounds = result["queries"]["chamadas"]["params"]
+    windows = {}
+    for start, end in batched(bounds, 2):
+        first, last = date.fromisoformat(start), date.fromisoformat(end)
+        for offset in range((last - first).days + 1):
+            day = (first + timedelta(days=offset)).isoformat()
+            windows.setdefault(day[:7], set()).add(day)
+
+    files = {s["mes"]: s for s in active if s["kind"] == "chamadas"}
+    daily = result["technical"]["daily"]
+    coverage = []
+    for month, dates in sorted(windows.items()):
+        source = files.get(month)
+        observed = [d for d in daily if d["date"] in dates]
+        if source is None:
+            status = "missing_file"
+        elif source["cobertura"] != "integral" and (
+            source["cliente_id"],
+            source["servidor_id"],
+        ) != (client, server):
+            status = "out_of_scope"
+        else:
+            status = "observed" if observed else "no_records"
+        coverage.append(
+            dict(
+                start=min(dates),
+                end=max(dates),
+                status=status,
+                source=source["arquivo"] if status in ("observed", "no_records") else None,
+                version=source["versao"] if source else None,
+                sha256=source["sha256"] if source else None,
+                observed_days=len(observed),
+                zero_valid_dates=[d["date"] for d in observed if d["valid"] == 0],
+            )
+        )
+    return coverage
+
+
 def investigate(db: Path, q: Query) -> dict:
     validate(q)
     with connect(db) as con:
         result = analyze(con, q)
         scope = profile(con)
-        observed_months = {d["date"][:7] for d in result["technical"]["daily"]}
+        active = sources(con)
+        coverage = _call_coverage(result, active)
+        result["technical"]["coverage"] = coverage
+        consulted = {row["source"] for row in coverage if row["source"]}
         manifest = [
             s
-            for s in sources(con)
+            for s in active
             if (s["kind"] == "funil" and s["mes"] in (q.before, q.after))
-            or (
-                s["kind"] == "chamadas"
-                and s["mes"] in observed_months
-                and (
-                    s["cobertura"] == "integral"
-                    or (s["cliente_id"], s["servidor_id"]) == (q.client, q.server)
-                )
-            )
+            or (s["kind"] == "chamadas" and s["arquivo"] in consulted)
         ]
         names = con.execute(
             """
