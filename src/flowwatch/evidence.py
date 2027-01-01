@@ -153,11 +153,6 @@ def narrative(r: dict) -> dict:
     f = r["filters"]
     pair = r["comparisons"]["pair"]
     delta = pair["delta_pp"]
-    change = (
-        "indefinida"
-        if delta is None
-        else ("em alta" if delta > 0 else "em queda" if delta < 0 else "estável")
-    )
     contrary, hypotheses, checks = _stage_findings(r)
     if r["technical"]["available"]:
         contrary.append("A série diária de chamadas não permite datar a variação da conversão [T].")
@@ -184,14 +179,28 @@ def narrative(r: dict) -> dict:
         limits.append(
             "A mudança de elegibilidade da PCM em 10/10/2026 pode afetar a comparação. Seu efeito não é mensurável aqui."
         )
-    if delta is None:
-        checks = ["Conferir a cobertura e a base 04a antes de interpretar a variação."]
-    elif not checks:
-        checks.append("Conferir o volume semanal e a cobertura das etapas nas duas janelas.")
     volume = "caiu" if pair["delta_y"] < 0 else "subiu" if pair["delta_y"] > 0 else "ficou estável"
+    if delta is None:
+        zero_months = [
+            month
+            for month, p in zip((f["before"], f["after"]), pair["periods"], strict=True)
+            if p["n"] == 0
+        ]
+        finding = (
+            f"Sem pedidos válidos em {' e '.join(zero_months)}, não é possível comparar "
+            "as taxas nem o alcance das etapas do par [F1, V]."
+        )
+        if len(zero_months) == 2:
+            volume = "foi zero nos dois meses"
+        checks = ["Conferir a cobertura e a base 04a antes de interpretar a variação."]
+    else:
+        change = "em alta" if delta > 0 else "em queda" if delta < 0 else "estável"
+        finding = f"Conversão do par {change} [F1]. O cenário [V] separa os efeitos de duração, volume semanal e taxa."
+        if not checks:
+            checks.append("Conferir o volume semanal e a cobertura das etapas nas duas janelas.")
     return {
         "question": f"Como variaram volume e conversão de {r['client_name']} para {r['server_name']} entre {f['before']} e {f['after']}?",
-        "finding": f"Conversão do par {change} [F1]. O volume da etapa 10 {volume}. O cenário [V] separa os efeitos de duração, volume semanal e taxa.",
+        "finding": f"{finding} O volume da etapa 10 {volume} [F1].",
         "counterevidence": contrary,
         "hypotheses": hypotheses,
         "next_check": " ".join(checks),

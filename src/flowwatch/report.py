@@ -32,7 +32,7 @@ def _comparisons(r):
     for i, (k, scope) in enumerate(SCOPES.items(), 1):
         c = comp[k]
         counts = [
-            f"{number(p['y'], 0)} / {number(p['n'], 0)} ({percent(p['rate'])})"
+            f"{number(p['y'], 0)} / {number(p['n'], 0)} ({percent(p['rate']) if p['n'] else 'taxa indefinida'})"
             if p["n"] is not None
             else "—"
             for p in c["periods"]
@@ -81,11 +81,15 @@ def _comparisons(r):
 def _ranking(r):
     rank = r["ranking"]
     c0, c1 = rank["coverage"]
+    coverage = [percent(c) if c is not None else "indefinida por falta de base" for c in (c0, c1)]
     lines = [
         "## Contribuição por detentor [R]",
         "",
-        f"Corte de {rank['cutoff']} pedidos válidos em ambos os meses. Cobertura de {percent(c0)} e {percent(c1)}.",
-        f"Efeito de taxa de {number(rank['rate_pp'], 3)} p.p. e composição de {number(rank['mix_pp'], 3)} p.p.",
+        f"Corte de {rank['cutoff']} pedidos válidos em ambos os meses. "
+        f"Cobertura inicial {coverage[0]} e final {coverage[1]}.",
+        "Sem base 04a positiva do iniciador nos dois meses, não é possível decompor a variação da taxa."
+        if rank["rate_pp"] is None
+        else f"Efeito de taxa de {number(rank['rate_pp'], 3)} p.p. e composição de {number(rank['mix_pp'], 3)} p.p.",
         "",
     ]
     lines += table(
@@ -139,19 +143,25 @@ def _volume(v):
             for p in v["periods"]
         ],
     )
+    if v["reason"]:
+        lines += [v["reason"], ""]
+    if v["expected"] is None:
+        return lines + [
+            f"O efeito da duração da janela ainda pode ser calculado e equivale a {number(v['duration'])} requisições.",
+            "",
+        ]
+    last_step = "Resíduo aritmético" if v["reason"] else "Conversão"
     lines += [
         "Efeito sequencial na etapa 10, em requisições. A ordem altera a divisão dos efeitos.",
         "",
         f"1. Duração da janela · {number(v['duration'])}",
         f"2. Volume semanal da base · {number(v['intensity'])}",
-        f"3. Conversão · {number(v['conversion'])}",
+        f"3. {last_step} · {number(v['conversion'])}",
         "",
         f"Com a taxa anterior aplicada à base atual, a estimativa é de {number(v['expected'])} consentimentos. "
         f"Observado menos esperado = {number(v['difference'])}.",
         "",
     ]
-    if v["reason"]:
-        lines += [v["reason"], ""]
     return lines
 
 

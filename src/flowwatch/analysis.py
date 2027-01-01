@@ -204,6 +204,18 @@ def _volume(pair: dict, windows: list) -> dict:
     adjusted = periods[0]["y_week"] * periods[1]["weeks"]
     expected = a["rate"] * b["n"] if a["rate"] is not None else None
     difference = b["y"] - expected if expected is not None else None
+    reason = None
+    if a["n"] == 0:
+        period = "nos dois meses" if b["n"] == 0 else "no mês inicial"
+        reason = (
+            f"A base 04a foi zero {period}. Sem taxa inicial, não é possível estimar "
+            "a etapa 10 na nova base nem separar os efeitos de intensidade e conversão."
+        )
+    elif b["n"] == 0:
+        reason = (
+            "A base 04a foi zero no mês final. Tanto a estimativa quanto a contagem observada "
+            "são zero. A diferença nula decorre da base vazia e não mede variação de taxa."
+        )
     return dict(
         periods=periods,
         expected=expected,
@@ -211,7 +223,7 @@ def _volume(pair: dict, windows: list) -> dict:
         duration=adjusted - a["y"],
         intensity=expected - adjusted if expected is not None else None,
         conversion=difference,
-        reason=a["reason"],
+        reason=reason,
         order=["duration", "intensity", "conversion"],
     )
 
