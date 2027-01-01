@@ -8,7 +8,31 @@ Um arquivo DuckDB pertence a um único perfil. `demo` é a carga original da Spr
 
 `flowwatch.catalog.query_catalog(con, resource: str, filters: dict)` retorna uma lista de dicionários em ordem estável. Recursos `months`, `flows`, `institutions`, `routes`, `coverage`, `stages`, `volumes`, `reconciliation`. Filtros opcionais `client`, `server` (UUID), `start`, `end` (meses civis inclusivos), `base`, `flow`, `endpoint`. Rejeitar combinações incompatíveis com ValueError. Reconciliação exige start=end e usa a coorte do funil de pagamento. Campos das linhas em português. Sem observações, lista vazia. A CLI e a API usam o mesmo serviço.
 
-## Ingestão e versões
+### Originais e dados tipados
+
+Na primeira carga, `collected_at` opcional registra em `coletado_em` a data documentada de coleta, nula se desconhecida. O catálogo interno `revisoes_integrais` guarda também o instante local de ingestão em `recebido_em` (TIMESTAMPTZ), excluído do resultado comparável. `gerado_em`, `apurado_em` e `dados_ate` descrevem a edição oficial. `origem` identifica a URL, `sha256` identifica o ZIP. O manifesto é a âncora de confiança local.
+
+1. Bronze preserva o ZIP e o LEIA-ME em `<banco>.files/bronze/`. A validação exige a estrutura da edição do kit, com CSV, JSONL e LEIA-ME. O CSV é lido em blocos de 1 MiB. A segunda representação permanece no ZIP. Limites por membro processado de 8 GiB para CSV e 1 MiB para LEIA-ME.
+2. Silver guarda um Parquet Zstandard por conjunto, mês e revisão. O DuckDB lê o CSV temporário com uma thread e limite configurado de 256 MB para o gerenciador de memória. Confere esquema, domínio, datas, contagens e unicidade das etapas. Os campos `sha256_csv` e `sha256_parquet` permitem conferir os conteúdos. Os caminhos `bronze`, `dicionario` e `parquet` são relativos à pasta `.files`.
+3. A transação publica apenas a maior versão validada por conjunto e mês. A recarga da mesma edição verifica a integridade dos artefatos. Uma falha de validação reverte o lote e, se há uma cópia do ZIP, preserva o arquivo e o motivo em quarentena. Um manifesto inválido pode ser recusado antes da cópia. Se houver interrupção entre gravar arquivos e confirmar o catálogo, os arquivos ainda invisíveis só são reaproveitados com hashes iguais. As views usam caminhos absolutos. Após mover banco e pasta juntos, repita a carga antes de consultar.
+
+### Consultas e reconciliação
+
+O serviço retorna `profile`, `resource`, `filters` e `rows`. Os filtros do catálogo são compartilhados por CLI e API. IDs canônicos distinguem cliente e servidor. A cobertura conta pares direcionais distintos dentro de cada grupo. Somar pares de vários grupos pode repetir a mesma combinação. As etapas ficam separadas por fluxo e mês. Volumes por mês civil, base e rota exata incluem erros de cliente. As válidas somam sucessos e erros de servidor.
+
+Para reconciliar, o conjunto de partida reúne os pares do funil de `pagamento`. Agregam-se as chamadas por dia e par em `pcm_reports_payments`, rota `/payments/v5/consents`, na janela das semanas fechadas às sextas. Uma data com apenas erros de cliente conta como observada com zero válidas. As contagens de 01 e 02 são comparadas com válidas e sucessos, respectivamente.
+
+| Estado | Leitura |
+| --- | --- |
+| `sem_registro` | Nenhuma data observada. Volumes nulos. |
+| `parcial` | Há registros em parte da janela. Volumes apenas dos dias observados. |
+| `sem_etapas` | Há registros em todas as datas e falta 01 ou 02. |
+| `confere` | Há registros em todas as datas e as duas contagens coincidem. |
+| `diverge` | Há registros em todas as datas e ao menos uma contagem difere. |
+
+Datas completas não garantem medição exaustiva. Ausência de registro não prova ausência de tráfego. Os arquivos por par têm escopo diferente dos totais do portal que incluem chamadas sem par identificado. Nenhum estado permite atribuir causalidade.
+
+## Ingestão e versões do perfil demo
 
 `flowwatch.ingest.load(data_dir, db)` recebe dois caminhos, o diretório de entrada e o arquivo DuckDB. Retorna a lista ordenada de metadados ativos, também acessível com `flowwatch.ingest.sources(con)`. As chaves são `kind`, `mes`, `versao`, `arquivo`, `sha256`, `bytes`, `linhas`, `cobertura`, `cliente_id` e `servidor_id`. Os dois IDs delimitam o recorte de chamadas. O funil integral deixa esses campos nulos no catálogo.
 
@@ -16,7 +40,7 @@ O SHA256SUMS e a pasta fontes ficam ao lado de entrada. O hash do CSV é distint
 
 - A transação valida todo o lote antes do commit. A chave de revisão é conjunto, mês e versão. Conteúdo diferente sob a mesma chave já carregada causa erro. A maior versão aprovada é a ativa.
 - As views `funil` e `chamadas` mostram as colunas originais mais `versao`. Contagens usam BIGINT, datas usam DATE, ordem e versão usam INTEGER. Os demais campos são textuais. A classe é nula nos sucessos.
-- O funil exige unicidade por versão, mês, fluxo, iniciador, detentor e etapa. Nas chamadas, preservar a multiplicidade evita apagar chamadas válidas com chaves aparentes repetidas. O contrato atual admite um recorte por mês, com um par de instituições.
+- O funil exige unicidade por versão, mês, fluxo, iniciador, detentor e etapa. Nas chamadas, preservar a multiplicidade evita apagar chamadas válidas com chaves aparentes repetidas. Apenas o perfil `demo` limita as chamadas a um recorte mensal de um par.
 
 ## Análise
 
