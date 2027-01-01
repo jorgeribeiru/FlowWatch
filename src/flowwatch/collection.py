@@ -76,7 +76,7 @@ def _save(path, state):
     tmp.replace(path)
 
 
-def _load(db, *, check=False):
+def _load(db, *, published=None):
     path = _store(db) / "coleta" / "estado.json"
     state = (
         json.loads(path.read_text(encoding="utf-8")) if path.exists() else dict(rows={}, issues=[])
@@ -97,8 +97,16 @@ def _load(db, *, check=False):
                 return state
             if current != "integral":
                 raise ValueError("A coleta exige banco integral.")
-            if check:
+            if published is not None:
                 verify_artifacts(con, db)
+                for kind, month, version, digest, origin, collected in con.sql("""
+                    SELECT kind, mes, versao, sha256, origem, coletado_em
+                    FROM revisoes_integrais
+                """).fetchall():
+                    key = f"{month}_{DATASETS[kind]}"
+                    published.setdefault(key, {})[version] = dict(
+                        sha256=digest, origin=origin, collected=collected
+                    )
             payments = {}
             if con.sql(
                 "SELECT 1 FROM information_schema.tables WHERE table_name='indicadores_revisao'"
@@ -279,7 +287,7 @@ def _plan(db, http, state, dataset, start, end, recheck_known):
     ) | _diagnose(scope, dataset, start, end, found["issues"])
 
 
-def _publish(path, db, item, digest, *, recovery=None):
+def _publish(path, db, item, digest, history, *, recovery=None):
     filename = urlsplit(item["url"]).path.rsplit("/", 1)[-1]
     base = dict(sha256=digest, origin=item["url"], size=path.stat().st_size)
     if item["dataset"] in KINDS:
@@ -288,6 +296,12 @@ def _publish(path, db, item, digest, *, recovery=None):
             raise ValueError("Origem diferente da edição oficial suportada")
         if meta["sha256_do_zip"] != digest or (recovery and meta["versao"] != recovery["version"]):
             raise ValueError("Integridade ou versão divergente no original preservado")
+        known = history.get(meta["versao"])
+        if known and (known["sha256"] != digest or known["origin"] != item["url"]):
+            raise ValueError(
+                f"Conteúdo ou origem alterados sem mudança de versão (v{meta['versao']})"
+            )
+        collected_at = known.get("collected") if known else _now()[:10]
         with zipfile.ZipFile(path) as archive:
             csv_size = archive.getinfo(Path(filename).stem + ".csv").file_size
         if shutil.disk_usage(path.parent).free < RESERVE + path.stat().st_size + 2 * csv_size:
@@ -304,7 +318,7 @@ def _publish(path, db, item, digest, *, recovery=None):
                 writer = csv.DictWriter(stream, fieldnames=meta.keys(), delimiter=";")
                 writer.writeheader()
                 writer.writerow(meta)
-            load_full(root, db, collected_at=recovery.get("collected") if recovery else _now()[:10])
+            load_full(root, db, collected_at=collected_at)
         with duckdb.connect(db, read_only=True) as con:
             version, until, bronze, collected = con.execute(
                 """SELECT versao, dados_ate, bronze, coletado_em FROM revisoes_integrais
@@ -339,33 +353,44 @@ def _publish(path, db, item, digest, *, recovery=None):
     )
 
 
-def _recover(db, row):
-    """Reconciliar o catálogo restaurado com as edições locais antes do HTTP."""
+def _history(row, published):
+    """Cruzar todas as versões da competência, inclusive as inativas no DuckDB."""
+    history = published.copy()
     if row["dataset"] not in KINDS:
+        return history
+    for edition in [*row.get("editions", {}).values(), row.get("original")]:
+        if not edition:
+            continue
+        version = edition["version"]
+        known = history.get(version)
+        if known and (known["sha256"] != edition["sha256"] or known["origin"] != edition["origin"]):
+            raise ValueError(f"Conflito no histórico da v{version} entre hashes ou origens")
+        history[version] = {
+            **edition,
+            "collected": (known or {}).get("collected") or edition.get("collected"),
+        }
+    return history
+
+
+def _recover(db, row, history):
+    """Reconciliar o catálogo restaurado com as edições locais antes do HTTP."""
+    if not history:
         return False
     active = row.get("active")
-    editions = list(row.get("editions", {}).values())
-    if row.get("original"):
-        editions.append(row["original"])
-    if not editions:
+    version = max(history)
+    if active and active["version"] >= version:
         return False
-    latest = max(editions, key=lambda e: e["version"])
-    revisions = {}
-    for edition in editions + ([active] if active else []):
-        if revisions.setdefault(edition["version"], edition["sha256"]) != edition["sha256"]:
-            raise ValueError("Conflito entre edições da mesma versão")
-    if active and active["version"] >= latest["version"]:
-        return False
+    latest = history[version]
     source = _store(db) / latest["path"]
     item = dict(dataset=row["dataset"], month=row["month"], url=latest["origin"])
     try:
-        row["active"] = _publish(source, db, item, latest["sha256"], recovery=latest)
+        row["active"] = _publish(source, db, item, latest["sha256"], history, recovery=latest)
     except FAILURES as exc:
         raise ValueError(f"Falha na recuperação da v{latest['version']}: {exc}") from exc
     return True
 
 
-def _collect(db, http, item, row, part, output):
+def _collect(db, http, item, row, part, output, history):
     previous = row.get("original") or row.get("active")
     if previous and item["dataset"] not in KINDS and not (_store(db) / previous["path"]).is_file():
         previous = None
@@ -398,7 +423,7 @@ def _collect(db, http, item, row, part, output):
         changed = False
     else:
         try:
-            original = _publish(part, db, item, digest)
+            original = _publish(part, db, item, digest, history)
         except FAILURES as exc:
             # Falhas de esquema detectadas antes da ingestão também preservam o recebido.
             if part.exists():
@@ -422,7 +447,8 @@ def sync(
         return _plan(db, http, _load(db), dataset, start, end, recheck_known)
     folder = _store(db) / "coleta"
     with _lock(folder):
-        state = _load(db, check=True)
+        published = {}
+        state = _load(db, published=published)
         plan = _plan(db, http, state, dataset, start, end, recheck_known)
         state.update(checked_at=_now())
         output = dict(
@@ -447,7 +473,8 @@ def sync(
                 last_attempt=_now(),
             )
             try:
-                recovered = _recover(db, row)
+                history = _history(row, published.get(key, {}))
+                recovered = _recover(db, row, history)
                 output["recovered"] += int(recovered)
                 if not item["url"]:
                     row.update(status="unavailable", reason=item["reason"])
@@ -455,7 +482,7 @@ def sync(
                 else:
                     row["url"] = item["url"]
                     original, changed = _collect(
-                        db, http, item, row, folder / (key + ".part"), output
+                        db, http, item, row, folder / (key + ".part"), output, history
                     )
                     output["changed" if changed or recovered else "unchanged"] += 1
                     supported = item["dataset"] in KINDS

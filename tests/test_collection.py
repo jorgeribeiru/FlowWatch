@@ -144,6 +144,66 @@ def test_restore_refuses_conflicting_history_before_advancing(tmp_path):
     assert result["recovered"] == 0 and verify(db)["rows"] == 1
 
 
+@pytest.mark.parametrize("response", ["conflict", "identical", "unknown_date", "latest"])
+def test_restored_catalog_protects_intermediate_editions(tmp_path, monkeypatch, response):
+    db = tmp_path / "base.duckdb"
+    backup = tmp_path / "v1.duckdb"
+    site = Portal(tmp_path)
+    for version in (1, 2, 3):
+        site.revise(version)
+        now = f"2026-11-0{version}T03:00:00+00:00"
+        monkeypatch.setattr("flowwatch.collection._now", lambda now=now: now)
+        result = sync(db, http=site)
+        assert result["changed"] == 1
+        if version == 1:
+            shutil.copyfile(db, backup)
+        if version == 2:
+            saved = site.files[CALLS]
+            original = result["rows"][0]["original"]
+    shutil.copyfile(backup, db)
+    monkeypatch.setattr("flowwatch.collection._now", lambda: "2026-11-04T03:00:00+00:00")
+    digest = original["sha256"]
+    store = tmp_path / "base.duckdb.files"
+    if response == "conflict":
+        name = package(tmp_path, [CALL], version=2).split(";")[0]
+        site.files[CALLS] = (tmp_path / name).read_bytes(), '"other"'
+    elif response != "latest":
+        site.files[CALLS] = saved
+        if response == "unknown_date":
+            path = store / "coleta/estado.json"
+            state = json.loads(path.read_text(encoding="utf-8"))
+            [row] = state["rows"].values()
+            del row["editions"][digest]["collected"]
+            assert row["active"]["sha256"] == digest
+            del row["active"]["collected"]
+            path.write_text(json.dumps(state), encoding="utf-8")
+
+    result = sync(db, http=site)
+    [row] = result["rows"]
+    assert result["recovered"] == 1 and row["version"] == 3
+    assert len(row["editions"]) == 3 and row["editions"][digest]["origin"] == original["origin"]
+    assert (store / original["path"]).read_bytes() == saved[0]
+    expected_date = None if response == "unknown_date" else "2026-11-02"
+    assert row["editions"][digest].get("collected") == expected_date
+    with duckdb.connect(db, read_only=True) as con:
+        versions = con.sql(
+            "SELECT sha256, coletado_em FROM revisoes_integrais WHERE versao=2"
+        ).fetchall()
+    if response == "conflict":
+        assert result["failed"] == 1 and not versions
+        rejected = store / "coleta/quarentena" / (row["rejected_sha256"] + ".zip")
+        assert rejected.read_bytes() == site.files[CALLS][0]
+        assert "v2" in rejected.with_suffix(".txt").read_text(encoding="utf-8")
+        site.revise(4)
+        assert sync(db, http=site)["rows"][0]["version"] == 4
+    else:
+        assert result["failed"] == 0 and row["last_success"].startswith("2026-11-04")
+        assert versions == ([] if response == "latest" else [(digest, expected_date)])
+    replay = sync(db, http=site)
+    assert not replay["recovered"] and replay["unchanged"] == 1
+    assert verify(db)["rows"] == (4 if response == "conflict" else 3)
+
+
 def test_preview_revisions_rollbacks_and_unavailable_month(tmp_path):
     db = tmp_path / "history.duckdb"
     site = Portal(tmp_path)
