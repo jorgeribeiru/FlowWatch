@@ -1,13 +1,58 @@
 """Integridade física do perfil integral e inspeção dos originais recebidos."""
 
+from io import BytesIO
 from zipfile import ZipFile
 
 import duckdb
 import pytest
+from test_collection import Portal
 from test_full import CALL, CALLS, FINISH, FUNNEL, PAYMENT, manifest, package
 
 from flowwatch import full
+from flowwatch.collection import sync
 from flowwatch.ingest import sources
+
+
+@pytest.mark.parametrize("automatic", [True, False])
+def test_reject_damaged_jsonl_even_with_matching_zip_hash(tmp_path, automatic):
+    db = tmp_path / "db"
+    site = Portal(tmp_path)
+    assert sync(db, http=site)["changed"] == 1
+    site.revise(2)
+    data, etag = site.files[CALLS]
+    with ZipFile(BytesIO(data)) as archive:
+        member = next(name for name in archive.namelist() if name.endswith(".jsonl"))
+        body = archive.read(member)
+    assert data.count(body) == 1
+    damaged = data.replace(body, bytes([body[0] ^ 1]) + body[1:])
+    with ZipFile(BytesIO(damaged)) as archive:
+        assert archive.testzip() == member
+    if automatic:
+        site.files[CALLS] = damaged, etag
+        result = sync(db, http=site)
+        assert result["failed"] == 1 and "CRC" in result["rows"][0]["reason"]
+        assert result["downloaded_bytes"] == len(damaged)
+    else:
+        path = next((tmp_path / "originais").glob("*.zip"))
+        path.write_bytes(damaged)
+        manifest(tmp_path, ";".join(map(str, full.inspect_original(path, path.name).values())))
+        with pytest.raises(ValueError, match="CRC"):
+            full.load_full(tmp_path, db)
+    [quarantined] = (tmp_path / "db.files").glob("quarentena/*/original.zip")
+    assert quarantined.read_bytes() == damaged
+    assert member in quarantined.with_name("motivo.txt").read_text(encoding="utf-8")
+    with duckdb.connect(db, read_only=True) as con:
+        assert con.sql("SELECT versao FROM revisoes_integrais").fetchall() == [(1,)]
+        full.verify_artifacts(con, db)
+
+
+@pytest.mark.parametrize("limit", ["MEMBER_LIMIT", "EXPANSION_LIMIT"])
+def test_check_limits_before_opening_dictionary(tmp_path, monkeypatch, limit):
+    path = tmp_path / package(tmp_path, [CALL]).split(";")[0]
+    monkeypatch.setattr(full, limit, 1)
+    monkeypatch.setattr(ZipFile, "open", lambda *_: pytest.fail("Leitura antes dos limites"))
+    with pytest.raises(ValueError, match="acima do limite"):
+        full.inspect_original(path, path.name)
 
 
 @pytest.mark.parametrize("artifact", ["parquet", "bronze", "dicionario"])

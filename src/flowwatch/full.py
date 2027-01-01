@@ -17,6 +17,8 @@ from .ingest import KINDS, sources
 from .profiles import ensure_profile, profile
 
 _ORIGIN = "https://dados.openfinancebrasil.org.br/arquivos/"
+MEMBER_LIMIT = 16 * 1024**3
+EXPANSION_LIMIT = 24 * 1024**3
 
 _COLUMNS = {
     "funil": (
@@ -113,6 +115,20 @@ def _dictionary(text, kind, month, csv_info):
     )
 
 
+def check_archive_limits(archive):
+    members = archive.infolist()
+    if not members or sum(info.file_size for info in members) > EXPANSION_LIMIT:
+        raise ValueError("ZIP vazio ou acima do limite de expansão")
+    for info in members:
+        limit = MEMBER_LIMIT
+        if info.filename == "LEIA-ME.txt":
+            limit = 1024**2
+        elif info.filename.lower().endswith(".csv"):
+            limit = 8 * 1024**3
+        if info.file_size > limit:
+            raise ValueError(f"Membro do ZIP acima do limite: {info.filename}")
+
+
 def _read_metadata(archive, filename):
     kind, month = _identity(filename)
     stem = Path(filename).stem
@@ -121,8 +137,7 @@ def _read_metadata(archive, filename):
     if len(archive.infolist()) != len(expected) or set(archive.namelist()) != expected:
         raise ValueError("Membros do ZIP inválidos ou duplicados")
     csv_info = archive.getinfo(csv_name)
-    if archive.getinfo("LEIA-ME.txt").file_size > 1024**2 or csv_info.file_size > 8 * 1024**3:
-        raise ValueError("Membro do ZIP acima do limite")
+    check_archive_limits(archive)
     dictionary = archive.read("LEIA-ME.txt")
     fields = _dictionary(dictionary.decode("utf-8-sig"), kind, month, csv_info)
     return fields, dictionary, csv_name
@@ -152,7 +167,10 @@ def _extract(work: Path, meta: dict):
             raise ValueError("Metadados divergentes no LEIA-ME")
         meta.update(fields)
         (work / "LEIA-ME.txt").write_bytes(dictionary)
-        # Somente nomes locais fixos. O JSONL é a outra representação dos mesmos dados.
+        # Ler até o fim aciona o CRC de cada membro. Só o CSV alimenta o Silver.
+        with archive.open(Path(csv_name).stem + ".jsonl") as src:
+            while src.read(1024**2):
+                pass
         digest = hashlib.sha256()
         with archive.open(csv_name) as src, (work / "dados.csv").open("wb") as dst:
             while chunk := src.read(1024**2):

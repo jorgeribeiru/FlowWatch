@@ -16,7 +16,7 @@ from urllib.parse import urlsplit
 
 import duckdb
 
-from .full import _hash, inspect_original, load_full, verify_artifacts
+from .full import _hash, check_archive_limits, inspect_original, load_full, verify_artifacts
 from .ingest import KINDS, sources
 from .portal import MONTH, SLUG, discover
 from .profiles import profile
@@ -249,15 +249,13 @@ def _publish(path, db, item, digest, *, recovery=None):
 
     # Conjuntos sem contrato analítico ainda ficam apenas no arquivo de originais.
     with zipfile.ZipFile(path) as archive:
-        if not archive.namelist() or sum(i.file_size for i in archive.infolist()) > 24 * 1024**3:
-            raise ValueError("ZIP vazio ou acima do limite de expansão")
+        check_archive_limits(archive)
+        if len(set(archive.namelist())) != len(archive.infolist()):
+            raise ValueError("Membros duplicados no ZIP")
         if archive.testzip() is not None:
             raise ValueError("Falha de CRC no original")
         text = ""
-        if (
-            "LEIA-ME.txt" in archive.namelist()
-            and archive.getinfo("LEIA-ME.txt").file_size <= 1024**2
-        ):
+        if "LEIA-ME.txt" in archive.namelist():
             text = archive.read("LEIA-ME.txt").decode("utf-8-sig", errors="replace")
     version = re.search(r"(?m)^\s*Versão do arquivo\s+(\d+)", text)
     until = re.search(r"(?m)^\s*Dados até\s+(\d{4}-\d{2}-\d{2})", text)
@@ -331,12 +329,13 @@ def _collect(db, http, item, row, part, output):
     else:
         try:
             original = _publish(part, db, item, digest)
-        except FAILURES:
+        except FAILURES as exc:
             # Falhas de esquema detectadas antes da ingestão também preservam o recebido.
             if part.exists():
                 rejected = part.parent / "quarentena" / f"{digest}.zip"
                 rejected.parent.mkdir(exist_ok=True)
                 part.replace(rejected)
+                rejected.with_suffix(".txt").write_text(str(exc), encoding="utf-8")
                 row["rejected_sha256"] = digest
             raise
         changed = True
