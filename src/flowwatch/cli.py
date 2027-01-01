@@ -9,12 +9,15 @@ from pathlib import Path
 import duckdb
 
 from .catalog import RESOURCES
+from .collection import coverage, sync
 from .contracts import Query
 from .full import load_full
 from .ingest import load
+from .portal import discover
 from .profiles import DATABASES, profile
 from .report import markdown
 from .service import catalog, connect, investigate, verify
+from .transfer import Http
 
 # Apenas filtros da demonstração. O motor não conhece as instituições do kit.
 DEMO_CLIENT = "0bd0b05e-ce18-5105-bbe9-ddf16a79eff9"
@@ -27,6 +30,27 @@ def _parser():
         prog="flowwatch", description="Investigação local de pagamentos com redirecionamento"
     )
     commands = parser.add_subparsers(dest="command", required=True)
+    commands.add_parser("discover", help="Consultar o catálogo oficial sem baixar ZIPs")
+    for name, description in [
+        ("sync", "Atualizar a coleção integral pelo catálogo oficial"),
+        ("coverage", "Ler a situação da coleta e os indicadores disponíveis"),
+    ]:
+        sub = commands.add_parser(name, help=description)
+        sub.add_argument("--db", type=Path, default=DATABASES["integral"])
+        sub.add_argument("--dataset", help="Identificador oficial do conjunto")
+        sub.add_argument("--start", metavar="AAAA-MM")
+        sub.add_argument("--end", metavar="AAAA-MM")
+        if name == "sync":
+            sub.add_argument(
+                "--preview",
+                action="store_true",
+                help="Estimar bytes e espaço livre sem baixar os ZIPs",
+            )
+            sub.add_argument(
+                "--recheck-known",
+                action="store_true",
+                help="Tentar também URLs oficiais já registradas que saíram do catálogo",
+            )
     for name, help_text in [
         ("load", "Importar o kit externo"),
         ("verify", "Conferir catálogo e contagens"),
@@ -92,6 +116,13 @@ def export(db: Path, q: Query, output: Path) -> dict:
 
 
 def _execute(args):
+    if args.command == "discover":
+        return discover(Http())
+    if args.command in ("sync", "coverage"):
+        filters = dict(dataset=args.dataset, start=args.start, end=args.end)
+        if args.command == "coverage":
+            return coverage(args.db, **filters)
+        return sync(args.db, preview=args.preview, recheck_known=args.recheck_known, **filters)
     db = args.db or DATABASES[args.profile or "demo"]
     if args.command in {"demo", "load"}:
         if args.profile == "integral":
@@ -128,7 +159,10 @@ def _execute(args):
 def main(argv=None) -> int:
     args = _parser().parse_args(argv)
     try:
-        print(_json(_execute(args)), end="")
+        result = _execute(args)
+        print(_json(result), end="")
+        if args.command in ("discover", "sync") and (result.get("issues") or result.get("failed")):
+            return 2
     except (ValueError, OSError, duckdb.Error) as exc:
         print(f"FlowWatch: {exc}", file=sys.stderr)
         return 1

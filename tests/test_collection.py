@@ -1,0 +1,200 @@
+"""Execuções offline. O portal simulado entrega apenas ZIPs sintéticos."""
+
+import json
+import os
+import shutil
+from pathlib import Path
+from urllib.parse import urlsplit
+from zipfile import ZipFile
+
+import duckdb
+import httpx
+import pytest
+from test_full import CALL, CALLS, package
+
+from flowwatch.api import create_app
+from flowwatch.cli import main
+from flowwatch.collection import _lock, coverage, sync
+from flowwatch.portal import HOME
+from flowwatch.service import verify
+
+
+class Portal:
+    def __init__(self, root):
+        self.folder = root
+        self.files = {}
+        self.fail = set()
+        self.requests = []
+        self.revise(1)
+
+    def revise(self, version, **kwargs):
+        name = package(self.folder, [CALL] * version, version=version, **kwargs).split(";")[0]
+        self.files[CALLS] = (self.folder / name).read_bytes(), f'"v{version}"'
+
+    def page(self, url):
+        return "".join(f'<a href="/arquivos/2026-10_{name}.zip">link</a>' for name in self.files)
+
+    def _get(self, url):
+        dataset = url.rsplit("_", 1)[1][:-4]
+        if dataset in self.fail:
+            raise OSError("HTTP 404 no portal")
+        return self.files[dataset]
+
+    def probe(self, url):
+        data, etag = self._get(url)
+        return dict(size=len(data), etag=etag, modified=None)
+
+    def download(self, url, part, *, etag=None):
+        self.requests.append((url, etag))
+        data, current = self._get(url)
+        same = bool(current and current == etag)
+        if not same:
+            part.write_bytes(data)
+        return dict(size=len(data), etag=current, modified=None, unchanged=same)
+
+
+def test_preview_revisions_rollbacks_and_unavailable_month(tmp_path):
+    db = tmp_path / "history.duckdb"
+    site = Portal(tmp_path)
+    plan = sync(db, http=site, preview=True)
+    assert plan["files"] == 1 and plan["known_bytes"] == len(site.files[CALLS][0])
+    assert plan["free_bytes"] > 0 and not site.requests and not db.exists()
+    first = sync(db, http=site)
+    assert first["changed"] == 1 and first["rows"][0]["version"] == 1
+    replay = sync(db, http=site)
+    assert replay["unchanged"] == 1 and replay["downloaded_bytes"] == 0
+    assert site.requests[-1][1] == '"v1"'
+    site.revise(2)
+    updated = sync(db, http=site)
+    row = updated["rows"][0]
+    assert row["version"] == 2 and len(row["editions"]) == 2
+    assert row["validated"] and row["preserved"]
+    assert verify(db)["rows"] == 2
+    site.revise(3, wrong_type=True)
+    failed = sync(db, http=site)
+    assert failed["failed"] == 1 and failed["rows"][0]["version"] == 2
+    rejected = failed["rows"][0]["rejected_sha256"]
+    assert (
+        tmp_path / f"history.duckdb.files/coleta/quarentena/{rejected}.zip"
+    ).read_bytes() == site.files[CALLS][0]
+    site.fail.add(CALLS)
+    failure = sync(db, http=site)["rows"][0]
+    assert "404" in failure["reason"] and failure["validated"]
+    assert failure["last_success"] == row["last_success"]
+    site.files.clear()
+    empty = sync(db, http=site)
+    assert empty["issues"] and empty["rows"][0]["validated"]
+    assert empty["rows"][0]["status"] == "unavailable"
+    assert verify(db)["rows"] == 2
+    site.fail.clear()
+    site.revise(3)
+    assert sync(db, http=site)["rows"][0]["version"] == 3
+    with duckdb.connect(db, read_only=True) as con:
+        assert con.sql("SELECT count(*) FROM revisoes_integrais").fetchone() == (3,)
+
+
+def test_unknown_dataset_preserved_despite_another_failure(tmp_path):
+    db = tmp_path / "collection.duckdb"
+    site = Portal(tmp_path)
+    site.fail.add(CALLS)
+    other = tmp_path / "other.zip"
+    with ZipFile(other, "w") as z:
+        z.writestr("LEIA-ME.txt", "Versão do arquivo 7\nDados até 2026-10-15")
+        z.writestr("dados.csv", "a,b")
+    site.files["outro"] = (other.read_bytes(), None)
+    first = sync(db, http=site)
+    assert first["failed"] == first["changed"] == 1
+    row = coverage(db, dataset="outro")["rows"][0]
+    assert row["status"] == "preserved" and row["version"] == 7
+    assert row["preserved"] and not row["validated"] and not row["indicators"]
+    assert row["dados_ate"] == "2026-10-15" and row["last_success"]
+    again = sync(db, http=site, dataset="outro")
+    assert again["unchanged"] == 1 and again["downloaded_bytes"] == other.stat().st_size
+    assert len(list(tmp_path.glob("*.files/coleta/originais/*.zip"))) == 1
+    site.fail.clear()
+    sync(db, http=site, dataset=CALLS)
+    assert len(coverage(db)["rows"]) == 2
+    assert coverage(db, start="2026-11")["rows"] == []
+
+
+def test_locks_scope_and_disk_guard(tmp_path, monkeypatch):
+    db = tmp_path / "db"
+    site = Portal(tmp_path)
+    with _lock(tmp_path / "db.files" / "coleta"), pytest.raises(ValueError, match="andamento"):
+        sync(db, http=site)
+    with pytest.raises(ValueError, match="invertido"):
+        sync(db, http=site, start="2026-11", end="2026-10")
+    monkeypatch.setattr("flowwatch.collection.RESERVE", 10**20)
+    assert "Espaço insuficiente" in sync(db, http=site)["rows"][0]["reason"]
+    assert not site.requests
+
+
+@pytest.fixture
+def anyio_backend():
+    return "asyncio"
+
+
+@pytest.mark.anyio
+async def test_cli_api_and_integrity_are_separate(tmp_path, capsys, monkeypatch):
+    db = tmp_path / "operacional.duckdb"
+    site = Portal(tmp_path)
+    monkeypatch.setattr("flowwatch.collection.Http", lambda: site)
+    args = ["--db", str(db)]
+    assert main(["sync", *args]) == 0
+    capsys.readouterr()
+    assert main(["coverage", *args]) == 0
+    cli = json.loads(capsys.readouterr().out)
+    async with httpx.AsyncClient(
+        transport=httpx.ASGITransport(app=create_app(db)), base_url="http://local"
+    ) as api:
+        assert (await api.get("/coverage", params={"dataset": CALLS})).json() == cli
+        assert (await api.get("/coverage?start=oops")).status_code == 422
+        assert (await api.post("/coverage")).status_code == 405
+        original = next(tmp_path.glob("*.files/bronze/**/original.zip"))
+        original.unlink()
+        assert (await api.get("/health")).status_code == 200
+        assert main(["verify", *args]) == 1
+        assert "Integridade" in capsys.readouterr().err
+        with pytest.raises(ValueError, match="Integridade"):
+            sync(db, http=site)
+
+
+@pytest.mark.real
+@pytest.mark.full
+def test_offline_history_with_real_archives(tmp_path):
+    """Transporte simulado, bytes reais. Nenhum acesso HTTP ou arquivo de controle."""
+    if not os.getenv("FLOWWATCH_KIT_FULL"):
+        pytest.skip("Defina FLOWWATCH_KIT_FULL para usar os quatro originais.")
+    originals = Path(os.environ["FLOWWATCH_KIT_FULL"]) / "originais"
+
+    class LocalPortal:
+        def page(self, url):
+            month = "2026-11" if url == HOME else "2026-10"
+            return (
+                f'<select name="mes"><option selected value="{month}"></option>'
+                '<option value="2026-10"></option></select>'
+                + "".join(
+                    f'<a href="/arquivos/{p.name}">ZIP</a>' for p in originals.glob(month + "*.zip")
+                )
+            )
+
+        def probe(self, url):
+            path = originals / Path(urlsplit(url).path).name
+            return dict(size=path.stat().st_size, etag=None, modified=None)
+
+        def download(self, url, part, *, etag=None):
+            shutil.copyfile(originals / Path(urlsplit(url).path).name, part)
+            return {**self.probe(url), "unchanged": False}
+
+    db = tmp_path / "offline.duckdb"
+    site = LocalPortal()
+    preview = sync(db, http=site, preview=True)
+    first = sync(db, http=site)
+    assert preview["files"] == first["changed"] == 4
+    assert preview["known_bytes"] == first["downloaded_bytes"] == 92_774_338
+    assert all(r["validated"] and r["preserved"] and r["indicators"] for r in first["rows"])
+    assert verify(db)["rows"] == 5_101_906
+    replay = sync(db, http=site)
+    assert replay["unchanged"] == 4 and not replay["changed"]
+    assert all(len(r["editions"]) == 1 for r in replay["rows"])
+    assert verify(db)["rows"] == 5_101_906

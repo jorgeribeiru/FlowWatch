@@ -1,0 +1,356 @@
+"""Inventário local e sincronização sequencial das edições públicas."""
+
+import csv
+import json
+import os
+import re
+import shutil
+import tempfile
+import zipfile
+import zlib
+from calendar import monthrange
+from contextlib import contextmanager
+from datetime import UTC, date, datetime
+from pathlib import Path
+from urllib.parse import urlsplit
+
+import duckdb
+
+from .full import _hash, inspect_original, load_full, verify_artifacts
+from .ingest import KINDS, sources
+from .portal import MONTH, SLUG, discover
+from .profiles import profile
+from .transfer import Http
+
+DATASETS = {kind: name for name, kind in KINDS.items()}
+RESERVE = 512 * 1024**2
+FAILURES = (
+    OSError,
+    ValueError,
+    zipfile.BadZipFile,
+    RuntimeError,
+    zlib.error,
+    EOFError,
+    duckdb.Error,
+)
+
+
+def _now():
+    return datetime.now(UTC).isoformat(timespec="seconds")
+
+
+def _store(db):
+    return Path(str(db.resolve()) + ".files")
+
+
+@contextmanager
+def _lock(folder):
+    """O sistema libera o bloqueio também quando o coletor termina abruptamente."""
+    folder.mkdir(parents=True, exist_ok=True)
+    with (folder / "sync.lock").open("a+b") as file:
+        file.seek(0)
+        try:
+            if os.name == "nt":
+                import msvcrt
+
+                msvcrt.locking(file.fileno(), msvcrt.LK_NBLCK, 1)
+            else:
+                import fcntl
+
+                fcntl.flock(file, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except OSError as exc:
+            raise ValueError("Já existe uma sincronização em andamento para este banco.") from exc
+        yield
+
+
+def _save(path, state):
+    tmp = path.with_suffix(".tmp")
+    tmp.write_text(json.dumps(state, ensure_ascii=False, sort_keys=True), encoding="utf-8")
+    tmp.replace(path)
+
+
+def _load(db, *, check=False):
+    path = _store(db) / "coleta" / "estado.json"
+    state = (
+        json.loads(path.read_text(encoding="utf-8")) if path.exists() else dict(rows={}, issues=[])
+    )
+    # O estado da publicação sempre vem do banco atual, inclusive após restauração.
+    for row in state["rows"].values():
+        row.pop("active", None)
+    if db.is_file():
+        with duckdb.connect(db, read_only=True) as con:
+            if profile(con) != "integral":
+                raise ValueError("A coleta exige banco integral.")
+            if check:
+                verify_artifacts(con, db)
+            for s in sources(con):
+                dataset = DATASETS[s["kind"]]
+                key = f"{s['mes']}_{dataset}"
+                row = state["rows"].setdefault(
+                    key,
+                    dict(
+                        dataset=dataset, month=s["mes"], themes=[], status="validated", reason=None
+                    ),
+                )
+                row["active"] = dict(
+                    version=s["versao"],
+                    dados_ate=s["dados_ate"],
+                    sha256=s["sha256"],
+                    size=s["bytes"],
+                    origin=s["origem"],
+                    path=s["bronze"],
+                    collected=s["coletado_em"],
+                )
+    return state
+
+
+def coverage(db: Path, *, dataset=None, start=None, end=None):
+    """Fotografia da coleta e edição analítica efetivamente selecionada no DuckDB."""
+    _validate(dataset, start, end)
+    state = _load(db)
+    result = []
+    for _, row in sorted(state["rows"].items()):
+        if not _selected(row, dataset, start, end):
+            continue
+        active = row.get("active") if db.is_file() else None
+        edition = active or row.get("original") or {}
+        until = edition.get("dados_ate")
+        metrics = []
+        if active:
+            if row["dataset"] == "funil-de-conversao":
+                metrics = ["stages"]
+                if _closed(until):
+                    metrics.append("payment_conversion")
+            else:
+                metrics = ["volumes", "payment_calls"]
+        result.append(
+            {
+                **row,
+                "scope": "integral",
+                "validated": bool(active),
+                "preserved": bool(edition) and (_store(db) / edition["path"]).is_file(),
+                "version": edition.get("version"),
+                "dados_ate": until,
+                "last_success": row.get("last_success") or edition.get("collected"),
+                "last_attempt": row.get("last_attempt"),
+                "indicators": metrics,
+            }
+        )
+    return dict(
+        profile="integral", checked_at=state.get("checked_at"), issues=state["issues"], rows=result
+    )
+
+
+def _closed(until):
+    if not until:
+        return False
+    day = date.fromisoformat(until)
+    return day.day == monthrange(day.year, day.month)[1]
+
+
+def _validate(dataset, start, end):
+    if dataset is not None and not re.fullmatch(SLUG, dataset):
+        raise ValueError("Identificador de conjunto inválido.")
+    for month in (start, end):
+        if month is not None and not re.fullmatch(MONTH, month):
+            raise ValueError("Use competências AAAA-MM.")
+    if start and end and start > end:
+        raise ValueError("Período invertido.")
+
+
+def _selected(row, dataset, start, end):
+    return (
+        (not dataset or row["dataset"] == dataset)
+        and (not start or row["month"] >= start)
+        and (not end or row["month"] <= end)
+    )
+
+
+def _plan(db, http, state, dataset, start, end, recheck_known):
+    found = discover(http)
+    items = {f"{r['month']}_{r['dataset']}": r for r in found.pop("items")}
+    for key, old in state["rows"].items():
+        item = items.setdefault(
+            key,
+            dict(
+                dataset=old["dataset"],
+                month=old["month"],
+                themes=old["themes"],
+                url=None,
+                reason="Ausente do catálogo atual",
+            ),
+        )
+        known = old.get("url") or old.get("active", {}).get("origin")
+        if not item["url"] and recheck_known and known:
+            item.update(url=known, known=True)
+    sizes = []
+    scope = []
+    for _, item in sorted(items.items()):
+        if not _selected(item, dataset, start, end):
+            continue
+        scope.append(item)
+        if item["url"]:
+            try:
+                item["probe"] = http.probe(item["url"])
+            except (ValueError, OSError) as exc:
+                # Nem todo servidor admite HEAD. A tentativa GET continua independente.
+                item["probe_error"] = str(exc)
+            sizes.append(item.get("probe", {}).get("size"))
+    parent = db.resolve().parent
+    while not parent.exists():
+        parent = parent.parent
+    return dict(
+        **found,
+        items=scope,
+        files=len(sizes),
+        unknown_sizes=sizes.count(None),
+        known_bytes=sum(size or 0 for size in sizes),
+        free_bytes=shutil.disk_usage(parent).free,
+    )
+
+
+def _publish(path, db, item, digest):
+    filename = urlsplit(item["url"]).path.rsplit("/", 1)[-1]
+    base = dict(sha256=digest, origin=item["url"], size=path.stat().st_size)
+    if item["dataset"] in KINDS:
+        meta = inspect_original(path, filename)
+        if meta["origem"] != item["url"]:
+            raise ValueError("Origem diferente da edição oficial suportada")
+        with zipfile.ZipFile(path) as archive:
+            csv_size = archive.getinfo(Path(filename).stem + ".csv").file_size
+        if shutil.disk_usage(path.parent).free < RESERVE + path.stat().st_size + 2 * csv_size:
+            raise OSError("Espaço insuficiente para converter a partição")
+        with tempfile.TemporaryDirectory(dir=path.parent) as temp:
+            root = Path(temp)
+            (root / "originais").mkdir()
+            path.replace(root / meta["arquivo"])
+            with (root / "manifesto.csv").open("w", encoding="utf-8", newline="") as stream:
+                writer = csv.DictWriter(stream, fieldnames=meta.keys(), delimiter=";")
+                writer.writeheader()
+                writer.writerow(meta)
+            load_full(root, db, collected_at=_now()[:10])
+        with duckdb.connect(db, read_only=True) as con:
+            version, until, bronze = con.execute(
+                "SELECT versao, dados_ate, bronze FROM revisoes_integrais WHERE sha256=?", [digest]
+            ).fetchone()
+        return dict(**base, version=version, dados_ate=until, path=bronze)
+
+    # Conjuntos sem contrato analítico ainda ficam apenas no arquivo de originais.
+    with zipfile.ZipFile(path) as archive:
+        if not archive.namelist() or sum(i.file_size for i in archive.infolist()) > 24 * 1024**3:
+            raise ValueError("ZIP vazio ou acima do limite de expansão")
+        if archive.testzip() is not None:
+            raise ValueError("Falha de CRC no original")
+        text = ""
+        if (
+            "LEIA-ME.txt" in archive.namelist()
+            and archive.getinfo("LEIA-ME.txt").file_size <= 1024**2
+        ):
+            text = archive.read("LEIA-ME.txt").decode("utf-8-sig", errors="replace")
+    version = re.search(r"(?m)^\s*Versão do arquivo\s+(\d+)", text)
+    until = re.search(r"(?m)^\s*Dados até\s+(\d{4}-\d{2}-\d{2})", text)
+    relative = f"coleta/originais/{digest}.zip"
+    dest = _store(db) / relative
+    dest.parent.mkdir(parents=True, exist_ok=True)
+    if dest.exists() and _hash(dest) != digest:
+        raise ValueError("Original local divergente")
+    path.replace(dest)
+    return dict(
+        **base,
+        path=relative,
+        version=int(version[1]) if version else None,
+        dados_ate=until[1] if until else None,
+    )
+
+
+def _collect(db, http, item, row, part):
+    previous = row.get("original") or row.get("active")
+    if item["dataset"] in KINDS and not row.get("active"):
+        previous = None
+    etag = None
+    if previous and previous["origin"] == item["url"]:
+        if _hash(_store(db) / previous["path"]) != previous["sha256"]:
+            raise ValueError("Integridade do original comprometida")
+        probe = item.get("probe", {})
+        if all(probe.get(k) in (None, previous.get(k)) for k in ("size", "etag", "modified")):
+            etag = previous.get("etag")
+    size = item.get("probe", {}).get("size") or 0
+    if shutil.disk_usage(part.parent).free < RESERVE + size * 2:
+        raise OSError("Espaço insuficiente para o próximo arquivo")
+    meta = http.download(item["url"], part, etag=etag)
+    if meta["unchanged"]:
+        if not etag:
+            raise ValueError("Resposta 304 sem original confirmado")
+        return previous, 0, False
+    digest = _hash(part)
+    if previous and previous["sha256"] == digest and previous["origin"] == item["url"]:
+        part.unlink()
+        original = previous
+        changed = False
+    else:
+        try:
+            original = _publish(part, db, item, digest)
+        except FAILURES:
+            # Falhas de esquema detectadas antes da ingestão também preservam o recebido.
+            if part.exists():
+                rejected = part.parent / "quarentena" / f"{digest}.zip"
+                rejected.parent.mkdir(exist_ok=True)
+                part.replace(rejected)
+                row["rejected_sha256"] = digest
+            raise
+        changed = True
+    return {**original, "etag": meta["etag"], "modified": meta["modified"]}, meta["size"], changed
+
+
+def sync(
+    db: Path, *, preview=False, dataset=None, start=None, end=None, recheck_known=False, http=None
+):
+    """Revalidar cada competência isoladamente. Uma falha não desfaz outro conjunto."""
+    _validate(dataset, start, end)
+    http = http or Http()
+    if preview:
+        return _plan(db, http, _load(db), dataset, start, end, recheck_known)
+    folder = _store(db) / "coleta"
+    with _lock(folder):
+        state = _load(db, check=True)
+        plan = _plan(db, http, state, dataset, start, end, recheck_known)
+        state.update(issues=plan["issues"], checked_at=_now())
+        output = dict(
+            files=plan["files"], downloaded_bytes=0, changed=0, unchanged=0, pending=0, failed=0
+        )
+        path = folder / "estado.json"
+        _save(path, state)
+        for item in plan["items"]:
+            key = f"{item['month']}_{item['dataset']}"
+            row = state["rows"].setdefault(key, {})
+            row.update(
+                dataset=item["dataset"],
+                month=item["month"],
+                themes=item["themes"],
+                listed=bool(item["url"] and not item.get("known")),
+                last_attempt=_now(),
+            )
+            if not item["url"]:
+                row.update(status="unavailable", reason=item["reason"])
+                output["pending"] += 1
+            else:
+                row["url"] = item["url"]
+                try:
+                    original, size, changed = _collect(
+                        db, http, item, row, folder / (key + ".part")
+                    )
+                    output["downloaded_bytes"] += size
+                    output["changed" if changed else "unchanged"] += 1
+                    supported = item["dataset"] in KINDS
+                    row.update(
+                        original=original,
+                        last_success=_now(),
+                        status="validated" if supported else "preserved",
+                        reason=None if supported else "Validação analítica pendente",
+                    )
+                    row.setdefault("editions", {})[original["sha256"]] = original
+                except FAILURES as exc:
+                    row.update(status="failed", reason=str(exc))
+                    output["failed"] += 1
+            _save(path, state)
+        return {**output, **coverage(db, dataset=dataset, start=start, end=end)}
