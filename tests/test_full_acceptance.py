@@ -1,0 +1,247 @@
+"""Aceite do perfil integral usando somente manifesto e ZIPs como entrada."""
+
+import csv
+import json
+import os
+import shutil
+from collections import Counter
+from dataclasses import asdict
+from pathlib import Path
+
+import duckdb
+import httpx
+import pytest
+
+from flowwatch.api import create_app
+from flowwatch.catalog import query_catalog
+from flowwatch.cli import main
+from flowwatch.contracts import Query
+from flowwatch.full import load_full
+from flowwatch.report import markdown
+from flowwatch.service import investigate, verify
+
+pytestmark = [pytest.mark.real, pytest.mark.full]
+BTG = "0bd0b05e-ce18-5105-bbe9-ddf16a79eff9"
+NU = "926e3037-a685-553c-afa3-f7cb46ff8084"
+ITAU = "9c721898-9ce0-50f1-bf85-05075557850b"
+PAYMENTS = "pcm_reports_payments"
+
+
+@pytest.fixture(scope="module")
+def full_kit():
+    if not os.getenv("FLOWWATCH_KIT_FULL"):
+        pytest.skip("Defina FLOWWATCH_KIT_FULL com a raiz do kit da Sprint 02.")
+    return Path(os.environ["FLOWWATCH_KIT_FULL"]).resolve(strict=True)
+
+
+def control(kit, name):
+    with (kit / "controle" / name).open(encoding="utf-8-sig", newline="") as stream:
+        return list(csv.DictReader(stream))
+
+
+@pytest.fixture(scope="module")
+def full_db(full_kit, tmp_path_factory):
+    workspace = tmp_path_factory.mktemp("integral")
+    root = workspace / "kit"
+    (root / "originais").mkdir(parents=True)
+    shutil.copyfile(full_kit / "manifesto.csv", root / "manifesto.csv")
+    for path in (full_kit / "originais").glob("*.zip"):
+        shutil.copyfile(path, root / "originais" / path.name)
+    db = workspace / "primeira.duckdb"
+    with pytest.MonkeyPatch.context() as environment:
+        environment.chdir(workspace)
+        environment.delenv("FLOWWATCH_KIT_FULL")
+        sources = load_full(root, db)
+        assert len(sources) == 4
+        verified = verify(db)
+        assert verified["rows"] == 5_101_906 and verified["sources"] == sources
+        yield db
+
+
+def test_full_replay_and_independent_rebuild(full_db, full_kit):
+    expected = {
+        (
+            r["conjunto"],
+            r["mes"],
+            int(r["versao"]),
+            int(r["linhas"]),
+            r["arquivo_zip"],
+            r["sha256_zip"],
+            r["sha256_csv"],
+            r["origem"],
+        )
+        for r in control(full_kit, "particoes.csv")
+    }
+    root = full_db.parent / "kit"
+    assert {p.name for p in root.iterdir()} == {"manifesto.csv", "originais"}
+    with duckdb.connect(full_db, read_only=True) as con:
+        first = query_catalog(con, "coverage", {})
+    initial = verify(full_db)["sources"]
+    for db in (full_db, full_db.parent / "reconstruida.duckdb"):
+        sources = load_full(root, db)
+        assert sources == initial
+        assert len(sources) == len(expected) == 4
+        assert {
+            (
+                s["kind"],
+                s["mes"],
+                s["versao"],
+                s["linhas"],
+                s["arquivo"],
+                s["sha256"],
+                s["sha256_csv"],
+                s["origem"],
+            )
+            for s in sources
+        } == expected
+        assert all(s["cobertura"] == "integral" for s in sources)
+        assert all(s["cliente_id"] is s["servidor_id"] is None for s in sources)
+        assert verify(db)["rows"] == 5_101_906
+        with duckdb.connect(db, read_only=True) as con:
+            assert con.sql("SELECT count(*) FROM funil").fetchone() == (127_464,)
+            assert con.sql("SELECT count(*) FROM chamadas").fetchone() == (4_974_442,)
+            assert query_catalog(con, "coverage", {}) == first
+
+
+def test_full_inventory_and_valid_calls(full_db, full_kit):
+    expected = {
+        (r["mes"], r["conjunto"], int(r["versao"]), r["grupo"]): (
+            int(r["linhas"]),
+            int(r["pares_distintos"]),
+            int(r["chamadas_validas"]) if r["chamadas_validas"] else None,
+        )
+        for r in control(full_kit, "grupos.csv")
+    }
+    with duckdb.connect(full_db, read_only=True) as con:
+        groups = query_catalog(con, "coverage", {})
+        stages = query_catalog(con, "stages", {})
+        volumes = query_catalog(con, "volumes", {})
+    assert len(groups) == len(expected) == 16
+    assert {
+        (r["mes"], r["conjunto"], r["versao"], r["grupo"]): (
+            r["linhas"],
+            r["pares_distintos"],
+            r["chamadas_validas"],
+        )
+        for r in groups
+    } == expected
+    for (month, kind, _, group), (count, _, valid) in expected.items():
+        if kind == "funil":
+            rows = [r for r in stages if r["mes"] == month and r["fluxo"] == group]
+        else:
+            rows = [r for r in volumes if r["mes"] == month and r["base"] == group]
+            assert sum(r["validas"] for r in rows) == valid
+        assert sum(r["linhas"] for r in rows) == count
+    assert sum(r["chamadas"] for r in volumes) == 119_674_689_228
+    assert sum(r["erros_cliente"] for r in volumes) == 1_788_559_226
+    assert sum(r["sucessos"] for r in volumes) == 117_586_421_103
+    assert sum(r["falhas"] for r in volumes) == 299_708_899
+
+
+def test_directional_pairs_routes_and_partial_subset(full_db):
+    with duckdb.connect(full_db, read_only=True) as con:
+        totals = con.execute(
+            """
+            SELECT count(DISTINCT (cliente_id, servidor_id)), count(DISTINCT endpoint),
+                   count(DISTINCT (cliente_id, servidor_id)) FILTER (base=?),
+                   count(DISTINCT endpoint) FILTER (base=?),
+                   count(*) FILTER (base=? AND cliente_id=? AND servidor_id=?),
+                   count(*) FILTER (classe_de_erro='client')
+            FROM chamadas
+        """,
+            [PAYMENTS, PAYMENTS, PAYMENTS, BTG, NU],
+        ).fetchone()
+        assert totals == (4075, 109, 2370, 21, 633, 890_322)
+        assert len({r["endpoint"] for r in query_catalog(con, "routes", {})}) == 109
+        assert len(query_catalog(con, "routes", {"base": PAYMENTS})) == 21
+        assert len(query_catalog(con, "flows", {})) == 4
+
+
+@pytest.mark.parametrize(
+    "holder,delta,valid,success", [(NU, -6.55024148, 5536, 5529), (ITAU, 8.82777267, 2293, 2290)]
+)
+def test_full_payment_evidence(full_db, holder, delta, valid, success):
+    result = investigate(full_db, Query(BTG, holder, "2026-10", "2026-11"))
+    assert json.loads(json.dumps(result, allow_nan=False)) == result
+    assert result["comparisons"]["pair"]["delta_pp"] == pytest.approx(delta, abs=1e-8)
+    assert result["technical"]["available"]
+    october, november = result["technical"]["cohorts"]
+    assert october["missing"] == [f"2026-09-{day}" for day in range(26, 31)]
+    assert october["matches_funnel"] is None
+    assert (november["start"], november["end"]) == ("2026-10-31", "2026-11-27")
+    assert november["missing"] == []
+    assert november["matches_funnel"] is True
+    assert (november["valid"], november["success"], november["failures"]) == (
+        valid,
+        success,
+        valid - success,
+    )
+    files = {s["arquivo"] for s in result["sources"] if s["kind"] == "chamadas"}
+    assert len(files) == 2
+    assert set(result["evidence"]["T"]["sources"]) == files
+
+
+def test_all_payment_pairs_in_november(full_db, full_kit):
+    month = "2026-11"
+    with duckdb.connect(full_db, read_only=True) as con:
+        rows = query_catalog(con, "reconciliation", {"start": month, "end": month})
+    pairs = {(r["cliente_id"], r["servidor_id"]): r for r in rows}
+    reference = control(full_kit, "reconciliacao_2026-11.csv")
+    assert len(rows) == len(pairs) == len(reference) == 1121
+    assert Counter(r["reconciliacao"] for r in rows) == {
+        "parcial": 869,
+        "confere": 70,
+        "diverge": 182,
+    }
+    assert sum(r["dias_com_registro"] == 28 for r in rows) == 252
+    for expected in reference:
+        pair = expected["cliente_id"], expected["servidor_id"]
+        actual = pairs[pair]
+        for field in ("iniciador", "detentor"):
+            assert (actual[field] or "") == expected[field], (pair, field)
+        for field in (
+            "etapa01",
+            "etapa02",
+            "etapa04a",
+            "etapa10",
+            "dias_com_registro",
+            "sucessos",
+            "falhas",
+            "validas",
+        ):
+            assert actual[field] == int(expected[field]), (pair, field)
+        assert actual["reconciliacao"] == expected["reconciliacao"], pair
+
+
+@pytest.fixture
+def anyio_backend():
+    return "asyncio"
+
+
+@pytest.mark.anyio
+async def test_full_cli_and_api(full_db, tmp_path, capsys):
+    args = ["--db", str(full_db), "--profile", "integral"]
+    transport = httpx.ASGITransport(app=create_app(full_db))
+    async with httpx.AsyncClient(transport=transport, base_url="http://local") as api:
+        for resource, params in [
+            ("coverage", {}),
+            ("reconciliation", dict(start="2026-11", end="2026-11")),
+        ]:
+            flags = [s for k, v in params.items() for s in ("--" + k, v)]
+            assert main(["catalog", resource, *args, *flags]) == 0
+            cli = json.loads(capsys.readouterr().out)
+            response = await api.get("/catalog/" + resource, params=params)
+            assert response.status_code == 200 and cli == response.json()
+            assert cli["profile"] == "integral"
+        for holder in (NU, ITAU):
+            query = asdict(Query(BTG, holder, "2026-10", "2026-11"))
+            flags = [s for k, v in query.items() for s in ("--" + k, str(v))]
+            assert main(["investigate", *args, *flags, "--output-dir", str(tmp_path)]) == 0
+            paths = json.loads(capsys.readouterr().out)
+            result = json.loads(Path(paths["json"]).read_text(encoding="utf-8"))
+            response = await api.get("/investigation", params=query)
+            assert response.status_code == 200 and response.json() == result
+            assert result["profile"] == "integral"
+            md = Path(paths["md"]).read_text(encoding="utf-8")
+            assert markdown(response.json()) == md
+            assert "/payments/v5/consents" in md and "recorte de chamadas é parcial" not in md
