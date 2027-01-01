@@ -13,14 +13,26 @@ from .ingest import sources
 GROUPS = ("pair", "initiator", "without_server", "others_to_server", "ecosystem", "without_pair")
 REACH = ("05", "06", "07")
 
+# A cobertura exige ao menos uma base positiva. A análise também precisa dos
+# pares elegíveis com 04a zero para explicar a taxa indefinida e a composição.
+PAYMENT_PAIRS_SQL = """
+SELECT mes, fluxo, cliente_id, servidor_id, max(requisicoes) FILTER (etapa='04a') AS n
+FROM period
+WHERE fluxo='pagamento' AND etapa IN ('04a','10') AND base IN ('PAYMENTS','PAYMENTS/SECURITY')
+GROUP BY mes, fluxo, cliente_id, servidor_id
+HAVING count(DISTINCT etapa) = 2
+"""
+
 # Cada observação contribui uma vez para cada população aplicável. A linha
 # partner é uma projeção separada, nunca somada de novo à do iniciador.
-FUNNEL_SQL = """
-WITH selected AS (
+FUNNEL_SQL = f"""
+WITH period AS (
+    SELECT * FROM funil WHERE mes IN ($3, $4)
+), selected AS (
     SELECT mes, servidor_id, servidor, etapa, requisicoes,
-           cliente_id = ? AS initiator, servidor_id = ? AS holder
-    FROM funil
-    WHERE fluxo = 'pagamento' AND mes IN (?, ?)
+           cliente_id = $1 AS initiator, servidor_id = $2 AS holder
+    FROM period
+    SEMI JOIN ({PAYMENT_PAIRS_SQL}) USING (mes, fluxo, cliente_id, servidor_id)
 )
 SELECT mes, population, CASE WHEN population = 'partner' THEN servidor_id END AS partner,
        min(servidor), etapa, sum(requisicoes)
@@ -111,7 +123,10 @@ def _populations(con, query: dict, q: Query, coverage: list, reason: str | None)
         populations[group, partner, month][step] = count
     for month in months:
         if not populations["pair", None, month]:
-            raise MissingCoverage(f"Sem cobertura do funil de pagamento para o par em {month}.")
+            raise MissingCoverage(
+                f"Sem cobertura do funil de pagamento para o par em {month}. "
+                "São necessárias as etapas 04a e 10 com bases compatíveis."
+            )
     if any(not {"04a", "10"} <= steps.keys() for steps in populations.values()):
         raise ValueError("Cobertura incompleta das etapas 04a e 10.")
     comparisons = {

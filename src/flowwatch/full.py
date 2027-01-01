@@ -13,6 +13,7 @@ from uuid import uuid4
 
 import duckdb
 
+from .analysis import PAYMENT_PAIRS_SQL
 from .ingest import KINDS, sources
 from .profiles import ensure_profile, profile
 
@@ -266,11 +267,8 @@ def _manifest(root):
 def has_payment_data(con, kind, parquet):
     """Medir a disponibilidade na partição sem inferir cobertura para todos os pares."""
     if kind == "funil":
-        query = """SELECT 1 FROM read_parquet(?)
-                   WHERE fluxo='pagamento' AND base IN ('PAYMENTS','PAYMENTS/SECURITY')
-                   GROUP BY cliente_id, servidor_id
-                   HAVING max(requisicoes) FILTER (etapa='04a') > 0
-                      AND count(*) FILTER (etapa='10') > 0"""
+        query = f"""WITH period AS (SELECT * FROM read_parquet(?))
+                    SELECT 1 FROM ({PAYMENT_PAIRS_SQL}) WHERE n > 0"""
     else:
         query = """SELECT 1 FROM read_parquet(?)
                    WHERE base='pcm_reports_payments' AND endpoint='/payments/v5/consents'"""

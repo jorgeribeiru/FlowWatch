@@ -310,6 +310,24 @@ def anyio_backend():
     return "asyncio"
 
 
+@pytest.mark.parametrize(
+    "bases", [("CLIENTS", "CLIENTS"), ("PAYMENTS", "CLIENTS"), ("CLIENTS", "PAYMENTS")]
+)
+def test_coverage_requires_both_payment_bases_in_the_same_pair(tmp_path, bases):
+    db = tmp_path / "mixed.duckdb"
+    rows = [PAYMENT[:-1] + "100", FINISH[:-1] + "20"]
+    steps = [row.replace("PAYMENTS", base) for row, base in zip(rows, bases, strict=True)]
+    steps += [
+        row.replace("PAYMENTS", base).replace(",002,", ",003,")
+        for row, base in zip(rows, reversed(bases), strict=True)
+    ]
+    manifest(tmp_path, package(tmp_path, steps, kind=FUNNEL))
+    load_full(tmp_path, db)
+    assert verify(db)["rows"] == 4
+    assert coverage(db)["rows"][0]["indicators"] == ["stages"]
+    assert catalog(db, "stages", {"flow": "pagamento"})["rows"]
+
+
 @pytest.mark.anyio
 async def test_indicators_require_payment_data_and_follow_the_active_revision(tmp_path, capsys):
     db = tmp_path / "indicadores.duckdb"
