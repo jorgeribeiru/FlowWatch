@@ -1,1 +1,51 @@
 # FlowWatch
+
+Investigue a conversão de consentimentos de pagamentos com redirecionamento. Compare dois meses, identifique quais detentores mais contribuíram para a variação e confira as evidências no mesmo relatório. Estudo independente com [dados públicos do Open Finance Brasil](https://dados.openfinancebrasil.org.br/portal-de-dados/arquivos) preservados em 26/12/2026.
+
+## Demonstração local
+
+Use [uv](https://docs.astral.sh/uv/) e Python 3.12. O uv instala o interpretador e as dependências se necessário. Depois da instalação, as análises são locais, sem credenciais ou acesso ao portal.
+
+Extraia o kit da Sprint 01 ao lado do clone. A raiz do kit deve conter `entrada/`, `fontes/` e `SHA256SUMS.txt`. Somente os testes de aceite usam `referencia/`. Os dados e relatórios ficam fora do Git.
+
+```powershell
+uv sync --locked
+uv run flowwatch demo --data-dir ../FlowWatch_Kit_Sprint_01/entrada
+```
+
+A demonstração carrega os quatro CSVs, verifica a base e gera dois pareceres. Os caminhos saem no terminal. Abra o Markdown em `.local/reports/` e o JSON de mesmo nome para investigar uma afirmação. O nome inclui os dois IDs, os meses e o corte. Uma nova execução com os mesmos filtros substitui os relatórios locais. Use outro `--output-dir` para preservar uma execução.
+
+### Outros filtros e comandos individuais
+
+```powershell
+uv run flowwatch load --data-dir ../FlowWatch_Kit_Sprint_01/entrada
+uv run flowwatch verify
+$btg = '0bd0b05e-ce18-5105-bbe9-ddf16a79eff9'
+$nu = '926e3037-a685-553c-afa3-f7cb46ff8084'
+$itau = '9c721898-9ce0-50f1-bf85-05075557850b'
+uv run flowwatch investigate --client $btg --server $nu --before 2026-10 --after 2026-11 --cutoff 500
+uv run flowwatch investigate --client $btg --server $itau --before 2026-10 --after 2026-11 --cutoff 100
+```
+
+Todos os comandos aceitam `--db CAMINHO`. Para reconstruir sem apagar a base existente, use `demo` com um caminho novo. O padrão é `.local/flowwatch.duckdb`. A carga valida o SHA-256 do manifesto e de cada CSV. O comando `verify` compara catálogo e contagens ativas e confere a relação entre 10 e 04a. Uma versão nova com erro reverte o lote. Reimportar uma edição antiga preserva a edição mais alta aprovada por conjunto e mês.
+
+## Como interpretar
+
+- A conversão é a soma da etapa 10 dividida pela soma da 04a. Base zero gera taxa indefinida. As etapas posteriores podem aparecer sem registro da etapa anterior.
+- O ranking separa variação da taxa e da participação de cada detentor. O corte vale nos dois meses. O residual reúne também entradas e saídas. Quando só há exposição em um mês, a contribuição líquida do residual é atribuída à composição por convenção.
+- A semana pertence ao mês da sexta-feira de fechamento. A estimativa aplica a taxa anterior à nova base. O resultado depende da ordem das substituições e não quantifica Pix liquidados, pessoas ou perdas financeiras.
+- O kit cobre chamadas apenas do BTG para a Nu. Faltam 26 a 30 de setembro na primeira coorte. O Itaú tem funil e fica sem série técnica. Os agregados não permitem concluir causalidade.
+- Para auditar, localize o código da tabela em `evidence`, siga os caminhos em `inputs` e `result`, confira versão e hash em `sources` e consulte `queries` para ver o SQL e os parâmetros. A consulta pressupõe a mesma versão ativa. Veja o [contrato](docs/contrato.md).
+
+## Testes
+
+```powershell
+uv run ruff check .
+uv run ruff format --check .
+uv run pytest -m "not real"
+$env:FLOWWATCH_KIT = (Resolve-Path ../FlowWatch_Kit_Sprint_01).Path
+uv run pytest -m real
+uv run pytest
+```
+
+Sem a variável, o pytest informa quais testes reais pulou. A CI executa as verificações rápidas com dados mínimos. [Progresso e retomada](docs/progresso.md).
