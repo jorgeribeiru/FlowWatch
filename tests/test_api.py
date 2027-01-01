@@ -7,6 +7,7 @@ import httpx
 import pytest
 
 from flowwatch.api import create_app
+from flowwatch.catalog import RESOURCES
 from flowwatch.cli import export, main
 from flowwatch.contracts import Query
 from flowwatch.ingest import load
@@ -83,6 +84,25 @@ async def test_missing_database(tmp_path):
     async with client(path) as api:
         assert (await api.get("/health")).status_code == 503
     assert not path.exists()
+
+
+async def test_catalog_interfaces(local_case, capsys):
+    db, q = local_case
+    params = dict(start=q.after, end=q.after, client=q.client, server=q.server)
+    args = ["--db", str(db), *(s for k, v in params.items() for s in ("--" + k, v))]
+    async with client(db) as api:
+        for resource in RESOURCES:
+            assert main(["catalog", resource, *args]) == 0
+            cli = json.loads(capsys.readouterr().out)
+            response = await api.get("/catalog/" + resource, params=params)
+            assert response.status_code == 200 and response.json() == cli
+            assert cli["profile"] == "demo" and cli["filters"] == params and cli["rows"]
+        assert main(["catalog", "volumes", *args, "--flow", "pagamento"]) == 1
+        assert "incompatíveis" in capsys.readouterr().err
+        assert main(["catalog", "months", *args, "--profile", "integral"]) == 1
+        assert "perfil" in capsys.readouterr().err
+        for route in ("volumes?flow=pagamento", "months?extra=x", "other"):
+            assert (await api.get("/catalog/" + route)).status_code == 422
 
 
 async def test_cli_and_api_agree(local_case):

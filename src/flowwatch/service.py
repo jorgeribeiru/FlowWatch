@@ -6,6 +6,7 @@ from pathlib import Path
 import duckdb
 
 from .analysis import analyze
+from .catalog import query_catalog
 from .contracts import Query, validate
 from .evidence import evidence, narrative
 from .ingest import sources
@@ -16,6 +17,18 @@ def connect(db: Path):
     if not db.is_file():
         raise FileNotFoundError("Base ausente. Execute flowwatch load antes da consulta.")
     return duckdb.connect(str(db), read_only=True)
+
+
+def catalog(db: Path, resource: str, filters: dict) -> dict:
+    """Anexa o escopo efetivo até para consultas sem observações."""
+    params = {k: v for k, v in filters.items() if v is not None}
+    with connect(db) as con:
+        return {
+            "profile": profile(con),
+            "resource": resource,
+            "filters": params,
+            "rows": query_catalog(con, resource, params),
+        }
 
 
 def verify(db: Path) -> dict:

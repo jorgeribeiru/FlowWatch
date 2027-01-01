@@ -7,14 +7,18 @@ from pathlib import Path
 
 import duckdb
 
-from .contracts import DEFAULT_DB, Query
+from .catalog import RESOURCES
+from .contracts import Query
+from .full import load_full
 from .ingest import load
+from .profiles import DATABASES, profile
 from .report import markdown
-from .service import investigate, verify
+from .service import catalog, connect, investigate, verify
 
 # Apenas filtros da demonstração. O motor não conhece as instituições do kit.
 DEMO_CLIENT = "0bd0b05e-ce18-5105-bbe9-ddf16a79eff9"
 DEMO_SERVERS = ("926e3037-a685-553c-afa3-f7cb46ff8084", "9c721898-9ce0-50f1-bf85-05075557850b")
+CATALOG_FILTERS = ("client", "server", "start", "end", "flow", "base", "endpoint")
 
 
 def _parser():
@@ -26,12 +30,26 @@ def _parser():
         ("load", "Importar o kit externo"),
         ("verify", "Conferir catálogo e contagens"),
         ("investigate", "Gerar um parecer para o par"),
-        ("demo", "Importar, validar e gerar os dois pareceres da Sprint 01"),
+        ("demo", "Importar, validar e gerar os pareceres BTG para Nu e Itaú"),
+        ("catalog", "Descobrir cobertura ou agregar dados das partições ativas"),
     ]:
         sub = commands.add_parser(name, help=help_text)
-        sub.add_argument("--db", type=Path, default=DEFAULT_DB)
+        sub.add_argument("--db", type=Path, help="Substitui o caminho padrão do perfil")
+        sub.add_argument("--profile", choices=DATABASES, help="Padrão de carga: demo")
         if name in {"load", "demo"}:
-            sub.add_argument("--data-dir", type=Path, required=True)
+            sub.add_argument(
+                "--data-dir",
+                type=Path,
+                required=True,
+                help="entrada/ no perfil demo ou raiz do kit integral",
+            )
+            sub.add_argument(
+                "--collected-at", help="Data de coleta documentada do kit integral (AAAA-MM-DD)"
+            )
+        if name == "catalog":
+            sub.add_argument("resource", choices=RESOURCES)
+            for field in CATALOG_FILTERS:
+                sub.add_argument("--" + field)
         if name in {"investigate", "demo"}:
             sub.add_argument("--cutoff", type=int, default=500)
             sub.add_argument("--output-dir", type=Path, default=Path(".local/reports"))
@@ -52,6 +70,8 @@ def _json(obj):
 def export(db: Path, q: Query, output: Path) -> dict:
     result = investigate(db, q)
     stem = f"{q.client}_{q.server}_{q.before}_{q.after}_{q.cutoff}"
+    if result["profile"] == "integral":
+        stem = "integral_" + stem
     report, payload = markdown(result), _json(result)
     output.mkdir(parents=True, exist_ok=True)
     paths = {}
@@ -62,29 +82,44 @@ def export(db: Path, q: Query, output: Path) -> dict:
     return paths
 
 
+def _execute(args):
+    db = args.db or DATABASES[args.profile or "demo"]
+    if args.command in {"demo", "load"}:
+        if args.profile == "integral":
+            sources = load_full(args.data_dir, db, collected_at=args.collected_at)
+        elif args.collected_at is not None:
+            raise ValueError("--collected-at requer --profile integral.")
+        else:
+            sources = load(args.data_dir, db)
+        if args.command == "load":
+            return sources
+        result = verify(db)
+        result["reports"] = [
+            export(
+                db,
+                Query(DEMO_CLIENT, server, "2026-10", "2026-11", args.cutoff),
+                args.output_dir,
+            )
+            for server in DEMO_SERVERS
+        ]
+        return result
+
+    if args.profile:
+        with connect(db) as con:
+            if profile(con) != args.profile:
+                raise ValueError("O perfil do banco não corresponde ao solicitado.")
+    if args.command == "verify":
+        return verify(db)
+    if args.command == "catalog":
+        return catalog(db, args.resource, {k: getattr(args, k) for k in CATALOG_FILTERS})
+    q = Query(args.client, args.server, args.before, args.after, args.cutoff)
+    return export(db, q, args.output_dir)
+
+
 def main(argv=None) -> int:
     args = _parser().parse_args(argv)
-    db = args.db
     try:
-        if args.command == "load":
-            result = load(args.data_dir, db)
-        elif args.command == "verify":
-            result = verify(db)
-        elif args.command == "investigate":
-            q = Query(args.client, args.server, args.before, args.after, args.cutoff)
-            result = export(db, q, args.output_dir)
-        else:
-            load(args.data_dir, db)
-            result = verify(db)
-            result["reports"] = [
-                export(
-                    db,
-                    Query(DEMO_CLIENT, server, "2026-10", "2026-11", args.cutoff),
-                    args.output_dir,
-                )
-                for server in DEMO_SERVERS
-            ]
-        print(_json(result), end="")
+        print(_json(_execute(args)), end="")
     except (ValueError, OSError, duckdb.Error) as exc:
         print(f"FlowWatch: {exc}", file=sys.stderr)
         return 1

@@ -10,7 +10,7 @@ from pydantic import BaseModel, ConfigDict, Field
 
 from .contracts import DEFAULT_DB, MissingCoverage
 from .contracts import Query as Investigation
-from .service import investigate, verify
+from .service import catalog, investigate, verify
 
 
 class Filters(BaseModel):
@@ -20,6 +20,17 @@ class Filters(BaseModel):
     before: str
     after: str
     cutoff: int = Field(default=500, gt=0)
+
+
+class CatalogFilters(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    client: str | None = None
+    server: str | None = None
+    start: str | None = None
+    end: str | None = None
+    flow: str | None = None
+    base: str | None = None
+    endpoint: str | None = None
 
 
 def create_app(db: Path | None = None) -> FastAPI:
@@ -32,6 +43,15 @@ def create_app(db: Path | None = None) -> FastAPI:
         try:
             return {"status": "ok", "rows": verify(path)["rows"]}
         except (OSError, duckdb.Error, ValueError) as exc:
+            raise HTTPException(503, unavailable) from exc
+
+    @app.get("/catalog/{resource}")
+    def browse(resource: str, filters: Annotated[CatalogFilters, Query()]) -> dict:
+        try:
+            return catalog(path, resource, filters.model_dump(exclude_none=True))
+        except ValueError as exc:
+            raise HTTPException(422, str(exc)) from exc
+        except (OSError, duckdb.Error) as exc:
             raise HTTPException(503, unavailable) from exc
 
     def read(filters: Annotated[Filters, Query()]) -> dict:
