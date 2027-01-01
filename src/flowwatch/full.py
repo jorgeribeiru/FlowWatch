@@ -14,7 +14,9 @@ from uuid import uuid4
 import duckdb
 
 from .ingest import KINDS, sources
-from .profiles import ensure_profile
+from .profiles import ensure_profile, profile
+
+_ORIGIN = "https://dados.openfinancebrasil.org.br/arquivos/"
 
 _COLUMNS = {
     "funil": (
@@ -63,7 +65,14 @@ def _hash(path: Path) -> str:
         return hashlib.file_digest(stream, "sha256").hexdigest()
 
 
-def _dictionary(text, meta, csv_info):
+def _identity(filename: str) -> tuple[str, str]:
+    match = re.fullmatch(r"([0-9]{4}-(?:0[1-9]|1[0-2]))_([a-z-]+)\.zip", filename)
+    if not match or match[2] not in KINDS:
+        raise ValueError(f"Arquivo inválido no manifesto: {filename}")
+    return KINDS[match[2]], match[1]
+
+
+def _dictionary(text, kind, month, csv_info):
     def field(label):
         matches = re.findall(rf"(?m)^[ \t]*{label}[ \t]+(\S+)", text)
         if len(matches) != 1:
@@ -74,7 +83,7 @@ def _dictionary(text, meta, csv_info):
         r"(?m)^[ \t]*([a-z_]+)[ \t]+(texto|data|inteiro|decimal|booleano)[ \t]+", text
     )
     types = {"DATE": "data", "INTEGER": "inteiro", "BIGINT": "inteiro"}
-    expected = [(c, types.get(_TYPES.get(c), "texto")) for c in _COLUMNS[meta["kind"]]]
+    expected = [(c, types.get(_TYPES.get(c), "texto")) for c in _COLUMNS[kind]]
     if declared != expected:
         raise ValueError("Colunas ou tipos divergentes no LEIA-ME")
     if field(re.escape(csv_info.filename)).replace(".", "") != str(csv_info.file_size):
@@ -82,35 +91,66 @@ def _dictionary(text, meta, csv_info):
     end = field("Dados até")
     measured = field("Apuração do mês")
     generated = field("Arquivo gerado em")
+    version = field("Versão do arquivo")
+    rows = field("Linhas")
     if (
-        field("Mês de referência") != meta["mes"]
+        field("Mês de referência") != month
         or date.fromisoformat(end).isoformat() != end
-        or not end.startswith(meta["mes"] + "-")
-        or field("Versão do arquivo") != str(meta["versao"])
-        or field("Linhas") != str(meta["linhas"])
-        or generated != meta["gerado_em"]
+        or not end.startswith(month + "-")
+        or not re.fullmatch(r"[1-9][0-9]*", version)
+        or not re.fullmatch(r"[1-9][0-9]*", rows)
         or not measured.endswith("Z")
         or not generated.endswith("Z")
         or datetime.fromisoformat(measured) > datetime.fromisoformat(generated)
     ):
         raise ValueError("Metadados divergentes no LEIA-ME")
-    meta.update(apurado_em=measured, dados_ate=end)
+    return dict(
+        versao=int(version),
+        linhas=int(rows),
+        gerado_em=generated,
+        apurado_em=measured,
+        dados_ate=end,
+    )
+
+
+def _read_metadata(archive, filename):
+    kind, month = _identity(filename)
+    stem = Path(filename).stem
+    csv_name = stem + ".csv"
+    expected = {csv_name, stem + ".jsonl", "LEIA-ME.txt"}
+    if len(archive.infolist()) != len(expected) or set(archive.namelist()) != expected:
+        raise ValueError("Membros do ZIP inválidos ou duplicados")
+    csv_info = archive.getinfo(csv_name)
+    if archive.getinfo("LEIA-ME.txt").file_size > 1024**2 or csv_info.file_size > 8 * 1024**3:
+        raise ValueError("Membro do ZIP acima do limite")
+    dictionary = archive.read("LEIA-ME.txt")
+    fields = _dictionary(dictionary.decode("utf-8-sig"), kind, month, csv_info)
+    return fields, dictionary, csv_name
+
+
+def inspect_original(path: Path, filename: str) -> dict:
+    """Monta uma linha do manifesto sem descompactar o CSV ou o JSONL."""
+    try:
+        with zipfile.ZipFile(path) as archive:
+            fields, _, _ = _read_metadata(archive, filename)
+        return dict(
+            arquivo=f"originais/{filename}",
+            versao=fields["versao"],
+            linhas=fields["linhas"],
+            data_geracao_utc=fields["gerado_em"],
+            sha256_do_zip=_hash(path),
+            origem=_ORIGIN + filename,
+        )
+    except _ERRORS as exc:
+        raise ValueError(f"Erro ao inspecionar {filename}: {exc}") from exc
 
 
 def _extract(work: Path, meta: dict):
-    stem = Path(meta["arquivo"]).stem
-    csv_name = stem + ".csv"
     with zipfile.ZipFile(work / "original.zip") as archive:
-        expected = {csv_name, stem + ".jsonl", "LEIA-ME.txt"}
-        if len(archive.infolist()) != len(expected) or set(archive.namelist()) != expected:
-            raise ValueError("Membros do ZIP inválidos ou duplicados")
-        if (
-            archive.getinfo("LEIA-ME.txt").file_size > 1024**2
-            or archive.getinfo(csv_name).file_size > 8 * 1024**3
-        ):
-            raise ValueError("Membro do ZIP acima do limite")
-        dictionary = archive.read("LEIA-ME.txt")
-        _dictionary(dictionary.decode("utf-8-sig"), meta, archive.getinfo(csv_name))
+        fields, dictionary, csv_name = _read_metadata(archive, Path(meta["arquivo"]).name)
+        if any(meta[key] != fields[key] for key in ("versao", "linhas", "gerado_em")):
+            raise ValueError("Metadados divergentes no LEIA-ME")
+        meta.update(fields)
         (work / "LEIA-ME.txt").write_bytes(dictionary)
         # Somente nomes locais fixos. O JSONL é a outra representação dos mesmos dados.
         digest = hashlib.sha256()
@@ -184,11 +224,10 @@ def _manifest(root):
             raise ValueError("Cabeçalho inválido no manifesto")
         for row in reader:
             name = row["arquivo"]
-            match = re.fullmatch(r"originais/([0-9]{4}-(?:0[1-9]|1[0-2]))_([a-z-]+)\.zip", name)
-            if not match or match[2] not in KINDS or None in row:
+            if not name.startswith("originais/") or None in row:
                 raise ValueError(f"Arquivo inválido no manifesto: {name}")
             version, rows = int(row["versao"]), int(row["linhas"])
-            key = KINDS[match[2]], match[1], version
+            key = (*_identity(name.removeprefix("originais/")), version)
             if key in seen or min(version, rows) < 1:
                 raise ValueError(f"Revisão repetida ou inválida: {key}")
             seen.add(key)
@@ -214,27 +253,16 @@ def _prepare(con, root, store, work, meta):
     shutil.copyfile(source, original)
     if _hash(original) != meta["sha256"]:
         raise ValueError("SHA-256 do ZIP divergente")
-    if (
-        meta["origem"]
-        != "https://dados.openfinancebrasil.org.br/arquivos/" + Path(meta["arquivo"]).name
-    ):
+    if meta["origem"] != _ORIGIN + Path(meta["arquivo"]).name:
         raise ValueError("Origem inválida")
     previous = con.execute(
-        """SELECT sha256, linhas, gerado_em, bronze, parquet, sha256_parquet, dicionario
+        """SELECT sha256, linhas, gerado_em
            FROM revisoes_integrais WHERE kind=? AND mes=? AND versao=?""",
         [meta["kind"], meta["mes"], meta["versao"]],
     ).fetchone()
     if previous:
-        if previous[:3] != (meta["sha256"], meta["linhas"], meta["gerado_em"]):
+        if previous != (meta["sha256"], meta["linhas"], meta["gerado_em"]):
             raise ValueError("Conteúdo alterado sem mudança de versão")
-        if (
-            _hash(store / previous[3]) != meta["sha256"]
-            or _hash(store / previous[4]) != previous[5]
-        ):
-            raise ValueError("Integridade local comprometida")
-        with zipfile.ZipFile(original) as archive:
-            if (store / previous[6]).read_bytes() != archive.read("LEIA-ME.txt"):
-                raise ValueError("Dicionário local alterado")
         return {}
     _extract(work, meta)
     _silver(con, work, meta)
@@ -281,6 +309,30 @@ _ERRORS = (
 )
 
 
+def verify_artifacts(con: duckdb.DuckDBPyConnection, db: Path) -> None:
+    """Conferir cada partição ativa, inclusive as ausentes do lote atual."""
+    if profile(con) != "integral":
+        return
+    store = Path(str(db.resolve()) + ".files")
+    for source in sources(con):
+        try:
+            original = store / source["bronze"]
+            if _hash(original) != source["sha256"]:
+                raise ValueError("SHA-256 do ZIP divergente")
+            if _hash(store / source["parquet"]) != source["sha256_parquet"]:
+                raise ValueError("SHA-256 do Parquet divergente")
+            # O ZIP conferido pelo hash é a referência para o dicionário extraído.
+            with zipfile.ZipFile(original) as archive:
+                dictionary = archive.read("LEIA-ME.txt")
+            with (store / source["dicionario"]).open("rb") as stream:
+                if stream.read(len(dictionary) + 1) != dictionary:
+                    raise ValueError("Dicionário local alterado")
+        except _ERRORS as exc:
+            raise ValueError(
+                f"Integridade comprometida em {source['arquivo']} v{source['versao']}: {exc}"
+            ) from exc
+
+
 def load_full(root: Path, db: Path, *, collected_at: str | None = None) -> list[dict]:
     """Valida o lote completo antes da troca transacional das partições visíveis."""
     store = Path(str(db.resolve()) + ".files")
@@ -297,6 +349,8 @@ def load_full(root: Path, db: Path, *, collected_at: str | None = None) -> list[
             con.execute("SET memory_limit='256MB'")
             con.execute("SET threads=1")
             con.execute(Path(__file__).with_suffix(".sql").read_text(encoding="utf-8"))
+            # Conferir as fontes herdadas uma vez. _prepare valida as novas edições.
+            verify_artifacts(con, db)
             store.mkdir(exist_ok=True)
             with tempfile.TemporaryDirectory(dir=store) as temp:
                 files = {}
