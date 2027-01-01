@@ -57,11 +57,11 @@ def _resume(path, part, url):
         except ValueError:
             return None
         if isinstance(info, dict) and info.get("url") == url and _strong(info.get("etag")):
-            return info["etag"]
+            return info
     return None
 
 
-def _write(response, path, part, url, offset, previous):
+def _write(response, path, part, url, offset, previous, chunks):
     meta = _metadata(response.headers)
     total = meta["size"]
     if response.status == 206:
@@ -69,12 +69,18 @@ def _write(response, path, part, url, offset, previous):
         match = re.fullmatch(r"bytes (\d+)-(\d+)/(\d+)", returned)
         if not offset or not match:
             raise ValueError("Resposta parcial sem confirmação de faixa e edição")
-        if meta["etag"] != previous:
+        if meta["etag"] != previous["etag"]:
             path.unlink(missing_ok=True)
             raise ConnectionError("Edição da faixa não confirmada, reiniciar download")
         start, end, total = map(int, match.groups())
         valid_length = meta["size"] in (None, total - offset)
-        if start != offset or end != total - 1 or start > end or not valid_length:
+        if (
+            start != offset
+            or end != total - 1
+            or start > end
+            or not valid_length
+            or previous.get("total") not in (None, total)
+        ):
             raise ValueError("Content-Range divergente")
     elif response.status == 200:
         # O servidor pode ter ignorado Range ou substituído a edição desde a interrupção.
@@ -85,14 +91,18 @@ def _write(response, path, part, url, offset, previous):
         raise ValueError("Download acima do limite")
     with part.open("ab" if offset else "wb") as stream:
         if not offset:
-            path.write_text(json.dumps(dict(url=url, etag=meta["etag"])), encoding="utf-8")
+            path.write_text(
+                json.dumps(dict(url=url, etag=meta["etag"], total=total)), encoding="utf-8"
+            )
         size = offset
-        while chunk := response.read(CHUNK):
+        for chunk in chunks:
             size += len(chunk)
             if size > DOWNLOAD_LIMIT or (total is not None and size > total):
                 raise ValueError("Download excedeu o tamanho permitido")
             stream.write(chunk)
     if total is not None and size != total:
+        if offset:
+            raise ValueError("Comprimento da resposta parcial divergente")
         raise ConnectionError(f"Download interrompido após {size} de {total} bytes")
     if not size:
         raise ValueError("Download vazio")
@@ -106,6 +116,12 @@ class Http:
     def __init__(self, *, opener=None, sleep=time.sleep):
         self._open = opener or build_opener(_PortalRedirect()).open
         self._sleep = sleep
+        self.received_bytes = 0
+
+    def _chunks(self, response):
+        while chunk := response.read(CHUNK):
+            self.received_bytes += len(chunk)
+            yield chunk
 
     def _retry(self, operation):
         for attempt in range(3):
@@ -153,12 +169,23 @@ class Http:
             request = Request(url)
             if offset:
                 request.add_header("Range", f"bytes={offset}-")
-                request.add_header("If-Range", previous)
+                request.add_header("If-Range", previous["etag"])
             elif _strong(etag):
                 request.add_header("If-None-Match", etag)
             try:
                 with self._open(request, timeout=30) as response:
-                    return _write(response, path, part, url, offset, previous)
+                    try:
+                        return _write(
+                            response, path, part, url, offset, previous, self._chunks(response)
+                        )
+                    except ValueError:
+                        if response.status == 206:
+                            # Um 206 inconsistente não pode perpetuar o mesmo Range.
+                            path.unlink(missing_ok=True)
+                            if offset:
+                                with part.open("r+b") as stream:
+                                    stream.truncate(offset)
+                        raise
             except HTTPError as exc:
                 if exc.code == 304 and not offset and _strong(etag):
                     exc.close()

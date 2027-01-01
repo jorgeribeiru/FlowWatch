@@ -299,7 +299,7 @@ def _recover(db, row):
     return True
 
 
-def _collect(db, http, item, row, part):
+def _collect(db, http, item, row, part, output):
     previous = row.get("original") or row.get("active")
     etag = None
     if previous and previous["origin"] == item["url"]:
@@ -311,11 +311,18 @@ def _collect(db, http, item, row, part):
     size = item.get("probe", {}).get("size") or 0
     if shutil.disk_usage(part.parent).free < RESERVE + size * 2:
         raise OSError("Espaço insuficiente para o próximo arquivo")
-    meta = http.download(item["url"], part, etag=etag)
+    before = getattr(http, "received_bytes", None)
+    try:
+        meta = http.download(item["url"], part, etag=etag)
+    finally:
+        if before is not None:
+            output["downloaded_bytes"] += http.received_bytes - before
     if meta["unchanged"]:
         if not etag:
             raise ValueError("Resposta 304 sem original confirmado")
-        return previous, 0, False
+        return previous, False
+    if before is None:
+        output["downloaded_bytes"] += meta["size"]
     digest = _hash(part)
     if previous and previous["sha256"] == digest and previous["origin"] == item["url"]:
         part.unlink()
@@ -333,7 +340,7 @@ def _collect(db, http, item, row, part):
                 row["rejected_sha256"] = digest
             raise
         changed = True
-    return {**original, "etag": meta["etag"], "modified": meta["modified"]}, meta["size"], changed
+    return {**original, "etag": meta["etag"], "modified": meta["modified"]}, changed
 
 
 def sync(
@@ -378,10 +385,9 @@ def sync(
                     output["pending"] += 1
                 else:
                     row["url"] = item["url"]
-                    original, size, changed = _collect(
-                        db, http, item, row, folder / (key + ".part")
+                    original, changed = _collect(
+                        db, http, item, row, folder / (key + ".part"), output
                     )
-                    output["downloaded_bytes"] += size
                     output["changed" if changed or recovered else "unchanged"] += 1
                     supported = item["dataset"] in KINDS
                     row.update(

@@ -105,6 +105,7 @@ def test_interruption_resumes_in_another_run(tmp_path):
         Response(b"def", 206, Content_Range="bytes 3-5/6", ETag='"v3"', Content_Length=3)
     )
     assert http.download(URL, part) == dict(size=6, etag='"v3"', modified=None, unchanged=False)
+    assert http.received_bytes == 3
     assert requests[0].get_header("Range") == "bytes=3-"
     assert requests[0].get_header("If-range") == '"v3"'
     assert part.read_bytes() == b"abcdef"
@@ -145,16 +146,34 @@ def test_new_etag_in_partial_response_forces_full_request(tmp_path):
     assert part.read_bytes() == b"novo"
 
 
-@pytest.mark.parametrize("returned", ["bytes 2-5/6", "bytes 3-5/9"])
-def test_never_append_unverified_range(tmp_path, returned):
+@pytest.mark.parametrize(
+    "headers,body",
+    [
+        ({}, b"XYZ"),
+        ({"Content_Range": "bytes 2-5/6"}, b"XYZ"),
+        ({"Content_Range": "bytes 3-5/9"}, b"XYZ"),
+        ({"Content_Range": "bytes 3-6/7"}, b"WXYZ"),
+        ({"Content_Range": "bytes 3-5/6", "Content_Length": "x"}, b"XYZ"),
+        ({"Content_Range": "bytes 3-5/6", "Content_Length": 2}, b"XYZ"),
+        ({"Content_Range": "bytes 3-5/6"}, b"XY"),
+        ({"Content_Range": "bytes 3-5/6"}, b"WXYZ"),
+    ],
+)
+def test_never_append_unverified_range(tmp_path, headers, body, monkeypatch):
+    monkeypatch.setattr(transfer, "CHUNK", 2)
     part = tmp_path / "edicao.part"
-    http, _, _ = simulated(
+    http, requests, _ = simulated(
         Response(b"abc", Content_Length=6, ETag='"v3"'),
-        Response(b"def", 206, Content_Range=returned, ETag='"v3"'),
+        Response(body, 206, ETag='"v3"', **headers),
+        Response(b"abcdef", Content_Length=6),
     )
     with pytest.raises(ValueError):
         http.download(URL, part)
     assert part.read_bytes() == b"abc"
+    assert not part.with_suffix(".part.json").exists()
+    assert http.download(URL, part)["size"] == 6
+    assert [r.get_header("Range") for r in requests] == [None, "bytes=3-", None]
+    assert part.read_bytes() == b"abcdef"
 
 
 def test_stream_limits_and_missing_length(tmp_path, monkeypatch):

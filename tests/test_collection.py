@@ -136,6 +136,7 @@ def test_preview_revisions_rollbacks_and_unavailable_month(tmp_path):
     site.revise(3, wrong_type=True)
     failed = sync(db, http=site)
     assert failed["failed"] == 1 and failed["rows"][0]["version"] == 2
+    assert failed["downloaded_bytes"] == len(site.files[CALLS][0])
     rejected = failed["rows"][0]["rejected_sha256"]
     assert (
         tmp_path / f"history.duckdb.files/coleta/quarentena/{rejected}.zip"
