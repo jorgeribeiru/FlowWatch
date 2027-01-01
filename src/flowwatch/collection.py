@@ -213,13 +213,15 @@ def _plan(db, http, state, dataset, start, end, recheck_known):
     )
 
 
-def _publish(path, db, item, digest):
+def _publish(path, db, item, digest, *, recovery=None):
     filename = urlsplit(item["url"]).path.rsplit("/", 1)[-1]
     base = dict(sha256=digest, origin=item["url"], size=path.stat().st_size)
     if item["dataset"] in KINDS:
         meta = inspect_original(path, filename)
-        if meta["origem"] != item["url"]:
+        if meta["origem"] != item["url"] or filename != f"{item['month']}_{item['dataset']}.zip":
             raise ValueError("Origem diferente da edição oficial suportada")
+        if meta["sha256_do_zip"] != digest or (recovery and meta["versao"] != recovery["version"]):
+            raise ValueError("Integridade ou versão divergente no original preservado")
         with zipfile.ZipFile(path) as archive:
             csv_size = archive.getinfo(Path(filename).stem + ".csv").file_size
         if shutil.disk_usage(path.parent).free < RESERVE + path.stat().st_size + 2 * csv_size:
@@ -227,17 +229,23 @@ def _publish(path, db, item, digest):
         with tempfile.TemporaryDirectory(dir=path.parent) as temp:
             root = Path(temp)
             (root / "originais").mkdir()
-            path.replace(root / meta["arquivo"])
+            if recovery:
+                # O carregador recebe uma cópia. Nunca mover a única via do Bronze.
+                shutil.copyfile(path, root / meta["arquivo"])
+            else:
+                path.replace(root / meta["arquivo"])
             with (root / "manifesto.csv").open("w", encoding="utf-8", newline="") as stream:
                 writer = csv.DictWriter(stream, fieldnames=meta.keys(), delimiter=";")
                 writer.writeheader()
                 writer.writerow(meta)
-            load_full(root, db, collected_at=_now()[:10])
+            load_full(root, db, collected_at=recovery.get("collected") if recovery else _now()[:10])
         with duckdb.connect(db, read_only=True) as con:
-            version, until, bronze = con.execute(
-                "SELECT versao, dados_ate, bronze FROM revisoes_integrais WHERE sha256=?", [digest]
+            version, until, bronze, collected = con.execute(
+                """SELECT versao, dados_ate, bronze, coletado_em FROM revisoes_integrais
+                   WHERE kind=? AND mes=? AND versao=? AND sha256=?""",
+                [KINDS[item["dataset"]], item["month"], meta["versao"], digest],
             ).fetchone()
-        return dict(**base, version=version, dados_ate=until, path=bronze)
+        return dict(**base, version=version, dados_ate=until, path=bronze, collected=collected)
 
     # Conjuntos sem contrato analítico ainda ficam apenas no arquivo de originais.
     with zipfile.ZipFile(path) as archive:
@@ -267,10 +275,32 @@ def _publish(path, db, item, digest):
     )
 
 
+def _recover(db, row):
+    """Reconciliar o catálogo restaurado com as edições locais antes do HTTP."""
+    if row["dataset"] not in KINDS:
+        return False
+    active = row.get("active")
+    editions = list(row.get("editions", {}).values())
+    if row.get("original"):
+        editions.append(row["original"])
+    if not editions:
+        return False
+    latest = max(editions, key=lambda e: e["version"])
+    if active and active["version"] >= latest["version"]:
+        if active["version"] == latest["version"] and active["sha256"] != latest["sha256"]:
+            raise ValueError("Conflito entre a edição ativa e a preservada na mesma versão")
+        return False
+    source = _store(db) / latest["path"]
+    item = dict(dataset=row["dataset"], month=row["month"], url=latest["origin"])
+    try:
+        row["active"] = _publish(source, db, item, latest["sha256"], recovery=latest)
+    except FAILURES as exc:
+        raise ValueError(f"Falha na recuperação da v{latest['version']}: {exc}") from exc
+    return True
+
+
 def _collect(db, http, item, row, part):
     previous = row.get("original") or row.get("active")
-    if item["dataset"] in KINDS and not row.get("active"):
-        previous = None
     etag = None
     if previous and previous["origin"] == item["url"]:
         if _hash(_store(db) / previous["path"]) != previous["sha256"]:
@@ -320,7 +350,13 @@ def sync(
         plan = _plan(db, http, state, dataset, start, end, recheck_known)
         state.update(issues=plan["issues"], checked_at=_now())
         output = dict(
-            files=plan["files"], downloaded_bytes=0, changed=0, unchanged=0, pending=0, failed=0
+            files=plan["files"],
+            downloaded_bytes=0,
+            changed=0,
+            unchanged=0,
+            recovered=0,
+            pending=0,
+            failed=0,
         )
         path = folder / "estado.json"
         _save(path, state)
@@ -334,17 +370,19 @@ def sync(
                 listed=bool(item["url"] and not item.get("known")),
                 last_attempt=_now(),
             )
-            if not item["url"]:
-                row.update(status="unavailable", reason=item["reason"])
-                output["pending"] += 1
-            else:
-                row["url"] = item["url"]
-                try:
+            try:
+                recovered = _recover(db, row)
+                output["recovered"] += int(recovered)
+                if not item["url"]:
+                    row.update(status="unavailable", reason=item["reason"])
+                    output["pending"] += 1
+                else:
+                    row["url"] = item["url"]
                     original, size, changed = _collect(
                         db, http, item, row, folder / (key + ".part")
                     )
                     output["downloaded_bytes"] += size
-                    output["changed" if changed else "unchanged"] += 1
+                    output["changed" if changed or recovered else "unchanged"] += 1
                     supported = item["dataset"] in KINDS
                     row.update(
                         original=original,
@@ -353,8 +391,8 @@ def sync(
                         reason=None if supported else "Validação analítica pendente",
                     )
                     row.setdefault("editions", {})[original["sha256"]] = original
-                except FAILURES as exc:
-                    row.update(status="failed", reason=str(exc))
-                    output["failed"] += 1
+            except FAILURES as exc:
+                row.update(status="failed", reason=str(exc))
+                output["failed"] += 1
             _save(path, state)
         return {**output, **coverage(db, dataset=dataset, start=start, end=end)}

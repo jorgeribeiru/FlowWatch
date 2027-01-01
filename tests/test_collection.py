@@ -53,6 +53,69 @@ class Portal:
         return dict(size=len(data), etag=current, modified=None, unchanged=same)
 
 
+@pytest.mark.parametrize("response", ["304", "200", "older", "offline"])
+def test_restore_republishes_latest_local_revision(tmp_path, monkeypatch, response):
+    db = tmp_path / "base.duckdb"
+    backup = tmp_path / "antes.duckdb"
+    site = Portal(tmp_path)
+    first = site.files[CALLS]
+    sync(db, http=site)
+    shutil.copyfile(db, backup)
+    site.revise(2)
+    with monkeypatch.context() as patch:
+        patch.setattr("flowwatch.collection._now", lambda: "2026-11-04T03:00:00+00:00")
+        original = sync(db, http=site)["rows"][0]["original"]
+    if response == "200":
+        site.files[CALLS] = site.files[CALLS][0], None
+    elif response == "older":
+        site.files[CALLS] = first
+    elif response == "offline":
+        site.files.clear()
+    shutil.copyfile(backup, db)
+    assert verify(db)["rows"] == 1
+    result = sync(db, http=site)
+    assert result["recovered"] == 1 and not result["failed"]
+    assert not result["unchanged"]
+    assert result["rows"][0]["version"] == 2
+    if response in ("304", "200"):
+        assert (result["downloaded_bytes"] == 0) == (response == "304")
+    verified = verify(db)
+    assert verified["rows"] == 2
+    [source] = verified["sources"]
+    assert source["coletado_em"] == "2026-11-04"
+    assert source["origem"] == original["origin"]
+    assert source["sha256"] == original["sha256"]
+    again = sync(db, http=site)
+    assert again["recovered"] == 0 and again["rows"][0]["version"] == 2
+    if response != "offline":
+        assert again["unchanged"] == 1
+    with duckdb.connect(db, read_only=True) as con:
+        assert con.sql("SELECT count(*) FROM revisoes_integrais").fetchone() == (2,)
+
+
+def test_failed_recovery_keeps_previous_edition_and_rejects_same_version_conflict(tmp_path):
+    db = tmp_path / "base.duckdb"
+    backup = tmp_path / "antes.duckdb"
+    site = Portal(tmp_path)
+    sync(db, http=site)
+    shutil.copyfile(db, backup)
+    site.revise(2)
+    latest = sync(db, http=site)["rows"][0]["original"]
+    path = tmp_path / "base.duckdb.files" / latest["path"]
+    saved = path.read_bytes()
+    shutil.copyfile(backup, db)
+    path.write_bytes(b"danificado")
+    failed = sync(db, http=site)
+    assert failed["failed"] == 1 and "recuperação" in failed["rows"][0]["reason"]
+    assert verify(db)["rows"] == 1
+    path.write_bytes(saved)
+    changed = package(tmp_path, [CALL], version=2).split(";")[0]
+    site.files[CALLS] = (tmp_path / changed).read_bytes(), '"different"'
+    conflict = sync(db, http=site)
+    assert conflict["failed"] == 1 and "sem mudança de versão" in conflict["rows"][0]["reason"]
+    assert verify(db)["rows"] == 2 and path.read_bytes() == saved
+
+
 def test_preview_revisions_rollbacks_and_unavailable_month(tmp_path):
     db = tmp_path / "history.duckdb"
     site = Portal(tmp_path)
