@@ -1,3 +1,12 @@
+# Sprint 02
+
+Base `origin/main` em `0078dd1`, PR #1 integrado. Branch `feat/s02-dados-integrais`. Plano atualizado em `../FlowWatch_Kit_Sprint_02/FlowWatch_Sprint_02.md`.
+
+- Bloco A em andamento. F02.6 separa os perfis, F02.7 preserva originais, F02.8 tipa os dados e F02.9 expõe consultas e reconciliação.
+- Bloco B pendente de revisão de A. F02.10 a F02.12 abrangem descoberta, sincronização incremental e cobertura operacional.
+- Bloco C pendente. F02.13 deve ampliar o histórico e a cobertura de todo o catálogo por família, com validação da granularidade de cada fonte.
+- **F02.14 pendente, última etapa obrigatória da Sprint 02.** Somente após a revisão conjunta dos blocos A, B e C, com entregas reunidas e lacunas documentadas. D1 fará inventário em leitura. D2 aplicará apenas a limpeza aprovada em conjunto, em branch separada, com testes dos dois perfis e possibilidade de reversão. Encerrar antes da F03.2.
+
 # Sprint 01
 
 Branch `feat/s01-investigacao-local` a partir de `e995f17`. Plano local em `../FlowWatch_Kit_Sprint_01/FlowWatch_Sprint_01.md`. Use os comandos do [README](../README.md) e leia o [contrato](contrato.md).

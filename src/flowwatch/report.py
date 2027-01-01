@@ -249,7 +249,12 @@ def markdown(r: dict) -> str:
         "",
         "### Fontes ativas",
         "",
-        "Open Finance Brasil · Estudo independente. O recorte de chamadas é parcial.",
+        "Open Finance Brasil · Estudo independente. "
+        + (
+            "Arquivos integrais das competências selecionadas."
+            if r["profile"] == "integral"
+            else "O recorte de chamadas é parcial."
+        ),
         "",
     ]
     for s in r["sources"]:

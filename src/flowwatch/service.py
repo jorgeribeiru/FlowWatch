@@ -9,6 +9,7 @@ from .analysis import analyze
 from .contracts import Query, validate
 from .evidence import evidence, narrative
 from .ingest import sources
+from .profiles import profile
 
 
 def connect(db: Path):
@@ -48,15 +49,18 @@ def investigate(db: Path, q: Query) -> dict:
     validate(q)
     with connect(db) as con:
         result = analyze(con, q)
+        scope = profile(con)
+        observed_months = {d["date"][:7] for d in result["technical"]["daily"]}
         manifest = [
             s
             for s in sources(con)
             if (s["kind"] == "funil" and s["mes"] in (q.before, q.after))
             or (
                 s["kind"] == "chamadas"
-                and (s["cliente_id"], s["servidor_id"]) == (q.client, q.server)
-                and any(
-                    w["start"][:7] <= s["mes"] <= w["end"][:7] for w in result["volume"]["periods"]
+                and s["mes"] in observed_months
+                and (
+                    s["cobertura"] == "integral"
+                    or (s["cliente_id"], s["servidor_id"]) == (q.client, q.server)
                 )
             )
         ]
@@ -69,6 +73,7 @@ def investigate(db: Path, q: Query) -> dict:
         ).fetchone()
     result.update(
         schema_version=1,
+        profile=scope,
         filters={**asdict(q), "fluxo": "pagamento"},
         client_name=names[0] or q.client,
         server_name=names[1] or q.server,

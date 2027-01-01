@@ -27,7 +27,10 @@ default-groups = ["dev", "api"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
-markers = ["real: exige kit externo da sprint"]
+markers = [
+    "real: exige kit externo da sprint",
+    "full: exige os ZIPs da Sprint 02 (FLOWWATCH_KIT_FULL)",
+]
 addopts = "-ra"
 
 [tool.ruff]

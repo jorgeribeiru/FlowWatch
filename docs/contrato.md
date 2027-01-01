@@ -2,6 +2,12 @@
 
 Python 3.12 e DuckDB. Os resultados usam JSON estrito, datas ISO, meses AAAA-MM, taxas como frações e efeitos em pontos percentuais. Não há relógio de execução no resultado comparável. Os índices 0 e 1 correspondem a antes e depois. Taxas indefinidas são nulas e têm motivo. Os filtros inválidos geram `ValueError` e a ausência de funil gera sua subclasse `MissingCoverage`.
 
+## Perfis da Sprint 02
+
+Um arquivo DuckDB pertence a um único perfil. `demo` é a carga original da Sprint 01. `integral` usa `flowwatch.full.load_full(root: Path, db: Path)`, com a pasta de manifesto e ZIPs e o caminho do banco. Retorna a mesma lista de fontes ativas de `ingest.sources(con)`. Metadados em JSON estrito, datas em texto ISO. As views `funil`, `chamadas` e `fontes_ativas` preservam as colunas existentes. No integral, cobertura integral e IDs de escopo nulos. A origem é o ZIP oficial, com dicionário preservado. A revisão combina conjunto, mês, versão e hash do ZIP. Uma mesma versão com hash divergente exige investigação. Uma falha não substitui uma edição válida.
+
+`flowwatch.catalog.query_catalog(con, resource: str, filters: dict)` retorna uma lista de dicionários em ordem estável. Recursos `months`, `flows`, `institutions`, `routes`, `coverage`, `stages`, `volumes`, `reconciliation`. Filtros opcionais `client`, `server` (UUID), `start`, `end` (meses civis inclusivos), `base`, `flow`, `endpoint`. Rejeitar combinações incompatíveis com ValueError. Reconciliação exige start=end e usa a coorte do funil de pagamento. Campos das linhas em português. Sem observações, lista vazia. A CLI e a API usam o mesmo serviço.
+
 ## Ingestão e versões
 
 `flowwatch.ingest.load(data_dir, db)` recebe dois caminhos, o diretório de entrada e o arquivo DuckDB. Retorna a lista ordenada de metadados ativos, também acessível com `flowwatch.ingest.sources(con)`. As chaves são `kind`, `mes`, `versao`, `arquivo`, `sha256`, `bytes`, `linhas`, `cobertura`, `cliente_id` e `servidor_id`. Os dois IDs delimitam o recorte de chamadas. O funil integral deixa esses campos nulos no catálogo.
