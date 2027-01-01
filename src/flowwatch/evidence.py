@@ -58,14 +58,15 @@ def evidence(r: dict) -> dict:
         "requisições, frações e p.p.",
         ["/ranking/rows", "/comparisons/initiator/periods"],
     )
-    add(
-        "S",
-        "/stages",
-        "Detentores no corte nos dois meses",
-        "Para 05, 06 e 07, 100 × (etapa1/n1 − etapa0/n0), n = 04a.",
-        "p.p.",
-        ["/stages"],
-    )
+    if any(row[k] is not None for row in r["stages"] for k in ("05", "06", "07")):
+        add(
+            "S",
+            "/stages",
+            "Detentores no corte nos dois meses",
+            "Para 05, 06 e 07, 100 × (etapa1/n1 − etapa0/n0), n = 04a.",
+            "p.p.",
+            ["/stages"],
+        )
     add(
         "V",
         "/volume",
@@ -88,6 +89,66 @@ def evidence(r: dict) -> dict:
     return entries
 
 
+def _stage_findings(r: dict) -> tuple[list[str], list[str], list[str]]:
+    """Separe o padrão entre detentores da evidência aplicável ao par selecionado."""
+    rows = r["stages"]
+    if not rows:
+        note = "Nenhum detentor atingiu o corte nos dois meses. O ranking agrega todos no residual [R]."
+        checks = ["Conferir os volumes de 04a por detentor antes de comparar etapas."]
+        if r["filters"]["cutoff"] > 1 and r["comparisons"]["pair"]["delta_pp"] is not None:
+            checks.append(
+                "Para explorar bases menores, considere reduzir o corte em outra consulta."
+            )
+        return [note], [], checks
+
+    server = r["filters"]["server"]
+    comparable = {row["id"]: row["05"] for row in rows if row["05"] is not None}
+    declines = {key for key, value in comparable.items() if value < 0}
+    observed = []
+    hypotheses = []
+    checks = []
+    if len(comparable) < len(rows):
+        observed.append("Há detentores sem dados comparáveis da etapa 05 nos dois meses.")
+    if comparable:
+        if not any(comparable.values()):
+            observed.append("O alcance de 05 permaneceu estável em todos os casos comparáveis [S].")
+        elif not declines:
+            observed.append(
+                "Houve aumento de alcance em 05 e nenhuma queda nos casos comparáveis [S]."
+            )
+        else:
+            improved = {
+                row["id"]
+                for row in r["ranking"]["rows"]
+                if row["rate_pp"] is not None and row["rate_pp"] > 0
+            }
+            contrast = len(declines & improved)
+            observed.append(
+                f"O alcance de 05 caiu em {len(declines)} de {len(comparable)} casos comparáveis. "
+                f"Em {contrast} desses casos, a conversão final subiu [S, R]."
+            )
+            if server in declines and len(declines) >= 2 and contrast:
+                hypotheses.append(
+                    "A cobertura dos registros de redirecionamento pode ter mudado [S, R]."
+                )
+                checks.append("Verificar a emissão de 05 e 09a por versão no iniciador.")
+
+    if not any(row["id"] == server for row in rows):
+        observed.append("O par selecionado ficou fora do corte para a comparação de etapas [R].")
+    else:
+        groups = ("pair", "without_server", "others_to_server")
+        for stage in ("06", "07"):
+            pair, other, peers = (r["comparisons"][k]["reach_delta_pp"][stage] for k in groups)
+            if None not in (pair, other, peers) and pair * other < 0 and pair * peers < 0:
+                hypotheses.append(
+                    f"Na etapa {stage} de autenticação, o alcance do par variou em sentido oposto "
+                    "ao dos dois grupos de referência. Diferenças de canal ou versão podem contribuir [F1, F3, F4]."
+                )
+                checks.append("Comparar 06 e 07 por canal e versão com rastros internos.")
+                break
+    return observed, hypotheses, checks
+
+
 def narrative(r: dict) -> dict:
     f = r["filters"]
     pair = r["comparisons"]["pair"]
@@ -97,15 +158,7 @@ def narrative(r: dict) -> dict:
         if delta is None
         else ("em alta" if delta > 0 else "em queda" if delta < 0 else "estável")
     )
-    declines = [s for s in r["stages"] if s["05"] is not None and s["05"] < 0]
-    improved = {
-        x["id"] for x in r["ranking"]["rows"] if x["rate_pp"] is not None and x["rate_pp"] > 0
-    }
-    contrast = sum(s["id"] in improved for s in declines)
-    contrary = [
-        f"Entre os {len(r['stages'])} detentores no corte, o alcance de 05 caiu em {len(declines)}. "
-        f"Em {contrast} desses casos a conversão final subiu [S, R]."
-    ]
+    contrary, hypotheses, checks = _stage_findings(r)
     if r["technical"]["available"]:
         contrary.append("A série diária de chamadas não permite datar a variação da conversão [T].")
         a, b = r["technical"]["comparable"]
@@ -131,22 +184,16 @@ def narrative(r: dict) -> dict:
         limits.append(
             "A mudança de elegibilidade da PCM em 10/10/2026 pode afetar a comparação. Seu efeito não é mensurável aqui."
         )
-    check = "Verificar a emissão de 05 e 09a por versão no iniciador. "
     if delta is None:
-        check += "Conferir a cobertura e a base 04a antes de interpretar a variação."
-    elif delta < 0:
-        check += "Comparar 06 e 07 por canal e versão com rastros internos."
-    else:
-        check += "Conferir a origem do volume semanal e comparar a composição de canais com a do período anterior."
+        checks = ["Conferir a cobertura e a base 04a antes de interpretar a variação."]
+    elif not checks:
+        checks.append("Conferir o volume semanal e a cobertura das etapas nas duas janelas.")
     volume = "caiu" if pair["delta_y"] < 0 else "subiu" if pair["delta_y"] > 0 else "ficou estável"
     return {
         "question": f"Como variaram volume e conversão de {r['client_name']} para {r['server_name']} entre {f['before']} e {f['after']}?",
         "finding": f"Conversão do par {change} [F1]. O volume da etapa 10 {volume}. O cenário [V] separa os efeitos de duração, volume semanal e taxa.",
         "counterevidence": contrary,
-        "hypotheses": [
-            "A cobertura dos eventos de redirecionamento pode ter mudado [S].",
-            "A composição de canais ou versões pode explicar diferenças nas etapas de autenticação [F1, F3, F4].",
-        ],
-        "next_check": check,
+        "hypotheses": hypotheses,
+        "next_check": " ".join(checks),
         "limitations": limits,
     }

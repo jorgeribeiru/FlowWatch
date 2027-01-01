@@ -112,6 +112,8 @@ def _ranking(r):
         ],
     )
     lines += [f"- {label(x['name'])} · {x['reason']}" for x in rank["rows"] if x["reason"]]
+    if "S" not in r["evidence"]:
+        return lines
     lines += [
         "",
         "### Variação do alcance sobre 04a [S]",
@@ -213,7 +215,10 @@ def markdown(r: dict) -> str:
         ("hypotheses", "Hipóteses a testar"),
         ("limitations", "Limites"),
     ]:
-        lines += [f"## {title}", "", *["- " + item for item in n[key]], ""]
+        items = ["- " + item for item in n[key]]
+        if key == "hypotheses" and not items:
+            items = ["Não há evidência suficiente para formular uma hipótese sobre o par."]
+        lines += [f"## {title}", "", *items, ""]
     lines += [
         "## Próxima verificação",
         "",

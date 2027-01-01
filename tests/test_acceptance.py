@@ -12,6 +12,7 @@ import pytest
 
 from flowwatch.contracts import Query
 from flowwatch.ingest import load, sources
+from flowwatch.report import markdown
 from flowwatch.service import investigate
 
 pytestmark = pytest.mark.real
@@ -72,6 +73,49 @@ def database(kit, tmp_path_factory):
 @pytest.fixture(scope="module")
 def nu(database):
     return investigate(database, Query(BTG, NU, *MONTHS))
+
+
+def test_no_empty_stage_evidence_at_high_cutoff(database, nu):
+    result = investigate(database, Query(BTG, NU, *MONTHS, cutoff=10000))
+    assert result["stages"] == []
+    assert result["comparisons"] == nu["comparisons"]
+    assert result["volume"] == nu["volume"]
+    assert result["ranking"]["cutoff"] == 10000
+    assert not result["narrative"]["hypotheses"]
+    assert "S" not in result["evidence"]
+    assert any("[S" in h for h in nu["narrative"]["hypotheses"])
+    assert any("autenticação" in h for h in nu["narrative"]["hypotheses"])
+
+
+def test_one_pair_per_initiator_at_default_cutoff(database):
+    # O maior mínimo mensal determina se existe algum detentor elegível.
+    with duckdb.connect(database, read_only=True) as con:
+        pairs = con.execute(
+            """
+            WITH pairs AS (
+                SELECT cliente_id, servidor_id, min(requisicoes) AS minimum,
+                       sum(requisicoes) AS total
+                FROM funil WHERE fluxo='pagamento' AND etapa='04a' AND mes IN (?,?)
+                GROUP BY ALL HAVING count(*)=2
+            )
+            SELECT cliente_id, servidor_id, minimum FROM pairs
+            QUALIFY row_number() OVER (
+                PARTITION BY cliente_id ORDER BY minimum DESC, total DESC, servidor_id
+            ) = 1
+        """,
+            MONTHS,
+        ).fetchall()
+    assert len(pairs) == 34
+    assert sum(minimum < 500 for _, _, minimum in pairs) == 13
+    for client, server, minimum in pairs:
+        result = investigate(database, Query(client, server, *MONTHS))
+        assert bool(result["stages"]) == (minimum >= 500)
+        assert json.loads(json.dumps(result, allow_nan=False)) == result
+        text = markdown(result)
+        assert "Entre os 0" not in text
+        if minimum < 500:
+            assert "S" not in result["evidence"] and "[S" not in text
+            assert "Nenhum detentor" in text and not result["narrative"]["hypotheses"]
 
 
 def test_reimport_and_rebuild_without_references(database):
