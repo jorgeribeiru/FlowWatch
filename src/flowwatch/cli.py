@@ -1,6 +1,7 @@
 """Entrada local do FlowWatch."""
 
 import argparse
+import hashlib
 import json
 import sys
 from pathlib import Path
@@ -73,11 +74,19 @@ def export(db: Path, q: Query, output: Path) -> dict:
     if result["profile"] == "integral":
         stem = "integral_" + stem
     report, payload = markdown(result), _json(result)
+    # Inclui os hashes e versões das fontes, os filtros e as duas representações.
+    edition = hashlib.sha256((payload + report).encode("utf-8")).hexdigest()[:20]
     output.mkdir(parents=True, exist_ok=True)
     paths = {}
     for ext, content in [("json", payload), ("md", report)]:
-        path = output / f"{stem}.{ext}"
-        path.write_text(content, encoding="utf-8", newline="\n")
+        path = output / f"{stem}_{edition}.{ext}"
+        data = content.encode("utf-8")
+        try:
+            with path.open("xb") as stream:
+                stream.write(data)
+        except FileExistsError:
+            if path.read_bytes() != data:
+                raise ValueError(f"Parecer divergente já existente em {path}") from None
         paths[ext] = str(path)
     return paths
 
