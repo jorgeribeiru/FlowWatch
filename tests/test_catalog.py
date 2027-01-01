@@ -1,0 +1,151 @@
+"""Consultas, fronteiras da coorte e ausência de cobertura em um kit mínimo."""
+
+import duckdb
+import pytest
+
+from flowwatch.catalog import RESOURCES, query_catalog
+
+NOVEMBER = {"start": "2026-11", "end": "2026-11"}
+PAYMENTS = "pcm_reports_payments"
+CONSENTS = "/payments/v5/consents"
+
+
+def test_discovery_preserves_roles_and_separates_sources(local_case):
+    db, q = local_case
+    filters = dict(NOVEMBER, client=q.client, server=q.server)
+    with duckdb.connect(db, read_only=True) as con:
+        assert query_catalog(con, "months", filters) == [
+            {"mes": q.after, "conjunto": "chamadas"},
+            {"mes": q.after, "conjunto": "funil"},
+        ]
+        assert query_catalog(con, "flows", filters) == [{"fluxo": "pagamento"}]
+        assert query_catalog(con, "routes", filters) == [{"base": PAYMENTS, "endpoint": CONSENTS}]
+        assert query_catalog(con, "institutions", dict(filters, flow="pagamento")) == [
+            {"instituicao_id": q.client, "nome": None, "papel": "cliente", "conjunto": "funil"},
+            {"instituicao_id": q.server, "nome": "B", "papel": "servidor", "conjunto": "funil"},
+        ]
+        rows = query_catalog(con, "coverage", dict(filters, endpoint=CONSENTS))
+        assert rows == [
+            {
+                "mes": q.after,
+                "conjunto": "chamadas",
+                "versao": 1,
+                "grupo": PAYMENTS,
+                "linhas": 2,
+                "pares_distintos": 1,
+                "chamadas_validas": 2,
+                "cobertura": "parcial",
+            }
+        ]
+        for resource in RESOURCES:
+            assert query_catalog(con, resource, dict(filters, server=q.client)) == []
+        assert query_catalog(con, "volumes", {"endpoint": "/' OR true --"}) == []
+        assert query_catalog(con, "coverage", {"base": "pcm_reports_security"}) == []
+
+
+def test_stages_and_volumes_keep_zeroes_multiplicity_and_error_classes(local_case):
+    db, q = local_case
+    with duckdb.connect(db) as con:
+        con.execute("UPDATE historico_funil SET requisicoes=0 WHERE etapa='04a'")
+        stages = query_catalog(con, "stages", dict(NOVEMBER, flow="pagamento"))
+        assert {r["etapa"]: r["requisicoes"] for r in stages} == {
+            "01": 4,
+            "04a": 0,
+            "05": 2,
+            "06": 4,
+            "09a": 1,
+            "10": 3,
+        }
+        con.execute("""
+            INSERT INTO historico_chamadas
+            SELECT data, base, cliente_id, cliente, servidor_id, servidor, endpoint,
+                   'error', classe, n, versao
+            FROM (SELECT * FROM historico_chamadas WHERE data='2026-11-01' LIMIT 1)
+            CROSS JOIN (VALUES ('client', 7), ('server', 3)) AS extra(classe, n)
+        """)
+        assert query_catalog(con, "volumes", {"start": q.after, "base": PAYMENTS}) == [
+            {
+                "mes": q.after,
+                "base": PAYMENTS,
+                "endpoint": CONSENTS,
+                "linhas": 4,
+                "chamadas": 12,
+                "sucessos": 2,
+                "falhas": 3,
+                "erros_cliente": 7,
+                "validas": 5,
+            }
+        ]
+        october, november = query_catalog(con, "coverage", {"base": PAYMENTS})
+        assert (october["chamadas_validas"], november["chamadas_validas"]) == (2, 5)
+
+
+def test_reconciliation_distinguishes_missing_zero_and_extra_calls(local_case):
+    db, q = local_case
+    with duckdb.connect(db) as con:
+
+        def cohort():
+            [row] = query_catalog(con, "reconciliation", dict(NOVEMBER, client=q.client))
+            return row
+
+        con.execute("UPDATE historico_chamadas SET endpoint='/payments/v5/consents/other'")
+        absent = cohort()
+        assert absent["reconciliacao"] == "sem_registro"
+        assert absent["dias_com_registro"] == 0
+        assert absent["sucessos"] is absent["falhas"] is absent["validas"] is None
+        con.execute("""
+            INSERT INTO historico_chamadas
+            SELECT d, base, cliente_id, cliente, servidor_id, servidor, '/payments/v5/consents',
+                   'error', 'client', 1, versao
+            FROM (SELECT * FROM historico_chamadas LIMIT 1)
+            CROSS JOIN generate_series(DATE '2026-11-01', DATE '2026-11-27', INTERVAL 1 DAY) AS t(d)
+        """)
+        partial = cohort()
+        assert partial["reconciliacao"] == "parcial"
+        assert (partial["dias_com_registro"], partial["validas"]) == (27, 0)
+        con.execute("""
+            INSERT INTO historico_chamadas
+            SELECT d, base, cliente_id, cliente, servidor_id, servidor, '/payments/v5/consents',
+                   resultado, classe, 2, versao
+            FROM (SELECT * FROM historico_chamadas LIMIT 1)
+            CROSS JOIN (VALUES ('2026-10-31', 'success', NULL), ('2026-10-31', 'error', 'server'),
+                               ('2026-11-28', 'success', NULL)) AS t(d, resultado, classe)
+        """)
+        assert cohort()["reconciliacao"] == "sem_etapas"
+        con.execute("""
+            INSERT INTO historico_funil
+            SELECT * REPLACE ('02' AS etapa, 2 AS requisicoes)
+            FROM historico_funil WHERE etapa='01' AND mes='2026-11'
+        """)
+        complete = cohort()
+        assert complete["reconciliacao"] == "confere"
+        assert complete["dias_com_registro"] == complete["dias_esperados"] == 28
+        assert (complete["inicio"], complete["fim"]) == ("2026-10-31", "2026-11-27")
+        assert (complete["sucessos"], complete["falhas"], complete["validas"]) == (2, 2, 4)
+        con.execute("UPDATE historico_funil SET requisicoes=1 WHERE etapa='02'")
+        assert cohort()["reconciliacao"] == "diverge"
+
+
+@pytest.mark.parametrize(
+    "resource,filters",
+    [
+        ("unknown", {}),
+        ("months", {"period": "2026-10"}),
+        ("months", {"client": "a"}),
+        ("coverage", {"start": "2026-13"}),
+        ("months", {"start": "2026-11", "end": "2026-10"}),
+        ("flows", {"flow": "outro"}),
+        ("stages", {"base": PAYMENTS}),
+        ("volumes", {"flow": "pagamento"}),
+        ("routes", {"base": "OUTRA"}),
+        ("routes", {"endpoint": "consents"}),
+        ("institutions", {"flow": "pagamento", "endpoint": CONSENTS}),
+        ("reconciliation", {}),
+        ("reconciliation", dict(NOVEMBER, start="2026-10")),
+        ("reconciliation", dict(NOVEMBER, base="pcm_reports_clients")),
+        ("reconciliation", dict(NOVEMBER, endpoint="/outra")),
+    ],
+)
+def test_reject_invalid_filters_before_query(resource, filters):
+    with duckdb.connect() as con, pytest.raises(ValueError):
+        query_catalog(con, resource, filters)
