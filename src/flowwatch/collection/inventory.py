@@ -7,9 +7,9 @@ from contextlib import contextmanager
 
 import duckdb
 
-from ..full import has_payment_data
 from ..storage import KINDS, sources
 from ..storage.artifacts import store_path, verify_artifacts
+from ..storage.parquet import has_payment_data
 from ..storage.profiles import profile
 
 DATASETS = {kind: name for name, kind in KINDS.items()}

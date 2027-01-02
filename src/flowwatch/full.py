@@ -12,8 +12,7 @@ from pathlib import Path
 import duckdb
 
 from .network import network_totals
-from .rules import PAYMENT_PAIRS_SQL
-from .storage import KINDS, schema, sources
+from .storage import COLUMNS, KINDS, TYPES, schema, sources
 from .storage.artifacts import (
     STORAGE_ERRORS,
     file_hash,
@@ -22,52 +21,12 @@ from .storage.artifacts import (
     store_path,
     verify_artifacts,
 )
+from .storage.parquet import has_payment_data, publish_views, write_partition
 from .storage.profiles import ensure_profile
 
 _ORIGIN = "https://dados.openfinancebrasil.org.br/arquivos/"
 MEMBER_LIMIT = 16 * 1024**3
 EXPANSION_LIMIT = 24 * 1024**3
-
-_COLUMNS = {
-    "funil": (
-        "mes fluxo cliente_id cliente servidor_id servidor ordem_da_etapa etapa "
-        "nome_da_etapa papel base requisicoes"
-    ).split(),
-    "chamadas": (
-        "data base cliente_id cliente servidor_id servidor endpoint desfecho classe_de_erro chamadas"
-    ).split(),
-}
-_TYPES = {
-    "data": "DATE",
-    "ordem_da_etapa": "INTEGER",
-    "requisicoes": "BIGINT",
-    "chamadas": "BIGINT",
-}
-_VALID = {
-    "funil": """
-        mes = $month
-        AND fluxo IN ('pagamento','pagamentos-automaticos','compartilhamento-de-dados','vinculo-de-conta')
-        AND papel IN ('CLIENT','SERVER','BOTH')
-        AND base IN ('CLIENTS','PAYMENTS','SECURITY','HYBRID','PAYMENTS/SECURITY','CLIENTS/SECURITY')
-        AND regexp_full_match(requisicoes, '[0-9]+')
-        AND regexp_full_match(ordem_da_etapa, '[0-9]+')
-        AND etapa = list_extract(
-            CASE WHEN fluxo = 'vinculo-de-conta'
-                 THEN ['01','02','03','04a','04b','05','06','07','08','09','10a','10b','11','12','13']
-                 ELSE ['01','02','03','04a','04b','05','06','07','08','09a','09b','10'] END,
-            ordem_da_etapa::INTEGER)
-        AND trim(nome_da_etapa) <> ''
-    """,
-    "chamadas": """
-        regexp_full_match(data, '[0-9]{4}-[0-9]{2}-[0-9]{2}') AND left(data,7) = $month
-        AND regexp_full_match(chamadas, '[0-9]+')
-        AND base IN ('pcm_reports_clients','pcm_reports_payments','pcm_reports_credit_portability',
-                     'pcm_reports_security')
-        AND starts_with(endpoint, '/')
-        AND ((desfecho='success' AND classe_de_erro IS NULL)
-             OR (desfecho='error' AND classe_de_erro IN ('client','server')))
-    """,
-}
 
 
 def _identity(filename: str) -> tuple[str, str]:
@@ -88,7 +47,7 @@ def _dictionary(text, kind, month, csv_info):
         r"(?m)^[ \t]*([a-z_]+)[ \t]+(texto|data|inteiro|decimal|booleano)[ \t]+", text
     )
     types = {"DATE": "data", "INTEGER": "inteiro", "BIGINT": "inteiro"}
-    expected = [(c, types.get(_TYPES.get(c), "texto")) for c in _COLUMNS[kind]]
+    expected = [(c, types.get(TYPES.get(c), "texto")) for c in COLUMNS[kind]]
     if declared != expected:
         raise ValueError("Colunas ou tipos divergentes no LEIA-ME")
     if field(re.escape(csv_info.filename)).replace(".", "") != str(csv_info.file_size):
@@ -182,54 +141,6 @@ def _extract(work: Path, meta: dict):
         meta["sha256_csv"] = digest.hexdigest()
 
 
-def _silver(con, work, meta):
-    path = work / "dados.csv"
-    target = work / "dados.parquet"
-    kind = meta["kind"]
-    columns = _COLUMNS[kind]
-    with path.open(encoding="utf-8-sig", newline="") as stream:
-        # Limitar também a leitura do preâmbulo caso faltem quebras de linha.
-        if not all(stream.readline(4096).startswith("#") for _ in range(4)):
-            raise ValueError("Esperados quatro comentários no CSV")
-        if next(csv.reader([stream.readline(4096)], strict=True), []) != columns:
-            raise ValueError("Cabeçalho inválido no CSV")
-    projection = ", ".join(f"{c}::{_TYPES[c]} AS {c}" if c in _TYPES else c for c in columns)
-    # O predicado falha também em NULL. Não filtrar registros inválidos silenciosamente.
-    rows = con.execute(
-        f"""COPY (
-            SELECT {projection}, $version::INTEGER AS versao
-            FROM read_csv($path, columns=$cols, skip=4, header=true, auto_detect=false,
-                          delim=',', strict_mode=true)
-            WHERE CASE WHEN trim(cliente_id) <> '' AND trim(servidor_id) <> '' AND {_VALID[kind]}
-                       THEN true ELSE error('Valor inválido em {kind}') END
-        ) TO $target (FORMAT PARQUET, COMPRESSION ZSTD)""",
-        {
-            "path": str(path),
-            "cols": dict.fromkeys(columns, "VARCHAR"),
-            "target": str(target),
-            "month": meta["mes"],
-            "version": meta["versao"],
-        },
-    ).fetchone()[0]
-    if rows != meta["linhas"]:
-        raise ValueError(f"Contagem divergente: {rows} linhas, esperadas {meta['linhas']}")
-    if kind == "chamadas":
-        last = con.execute("SELECT max(data) FROM read_parquet(?)", [str(target)]).fetchone()[0]
-        if last.isoformat() != meta["dados_ate"]:
-            raise ValueError("Último dia das chamadas diverge do LEIA-ME")
-    elif con.execute(
-        """SELECT fluxo, cliente_id, servidor_id,
-                  max(requisicoes) FILTER (etapa='04a') AS n,
-                  max(requisicoes) FILTER (etapa='10') AS y
-           FROM read_parquet(?) GROUP BY fluxo, cliente_id, servidor_id
-           HAVING count(*) <> count(DISTINCT etapa)
-             OR (fluxo='pagamento' AND (n IS NULL OR y IS NULL OR y > n)) LIMIT 1""",
-        [str(target)],
-    ).fetchone():
-        raise ValueError("Etapa repetida no funil ou pagamento com 04a/10 inválidos")
-    meta["sha256_parquet"] = file_hash(target)
-
-
 def _manifest(root):
     seen = set()
     with (root / "manifesto.csv").open(encoding="utf-8-sig", newline="") as stream:
@@ -266,17 +177,6 @@ def _manifest(root):
         raise ValueError("Manifesto vazio")
 
 
-def has_payment_data(con, kind, parquet):
-    """Medir a disponibilidade na partição sem inferir cobertura para todos os pares."""
-    if kind == "funil":
-        query = f"""WITH period AS (SELECT * FROM read_parquet(?))
-                    SELECT 1 FROM ({PAYMENT_PAIRS_SQL}) WHERE n > 0"""
-    else:
-        query = """SELECT 1 FROM read_parquet(?)
-                   WHERE base='pcm_reports_payments' AND endpoint='/payments/v5/consents'"""
-    return con.execute(f"SELECT EXISTS ({query})", [str(parquet)]).fetchone()[0]
-
-
 def _prepare(con, root, store, work, meta):
     original = work / "original.zip"
     source = root / meta["arquivo"]
@@ -297,7 +197,7 @@ def _prepare(con, root, store, work, meta):
             raise ValueError("Conteúdo alterado sem mudança de versão")
         return {}
     _extract(work, meta)
-    _silver(con, work, meta)
+    write_partition(con, work, meta)
     revision = f"{meta['kind']}/{meta['mes']}/v{meta['versao']}-{meta['sha256'][:16]}"
     meta.update(
         bytes=original.stat().st_size,
@@ -314,18 +214,6 @@ def _prepare(con, root, store, work, meta):
         work / "LEIA-ME.txt": store / meta["dicionario"],
         work / "dados.parquet": store / meta["parquet"],
     }
-
-
-def _publish(con, store, active):
-    for kind, columns in _COLUMNS.items():
-        paths = [str(store / r["parquet"]).replace("'", "''") for r in active if r["kind"] == kind]
-        if paths:
-            literals = ",".join(f"'{path}'" for path in paths)
-            query = f"SELECT * FROM read_parquet([{literals}], hive_partitioning=false)"
-        else:
-            empty = ", ".join(f"NULL::{_TYPES.get(c, 'VARCHAR')} AS {c}" for c in columns)
-            query = f"SELECT {empty}, NULL::INTEGER AS versao WHERE false"
-        con.execute(f"CREATE OR REPLACE VIEW {kind} AS {query}")
 
 
 def load_full(root: Path, db: Path, *, collected_at: str | None = None) -> list[dict]:
@@ -381,7 +269,7 @@ def load_full(root: Path, db: Path, *, collected_at: str | None = None) -> list[
                         "INSERT INTO indicadores_revisao VALUES (?, ?, ?, ?, ?)",
                         [kind, month, version, digest, payment],
                     )
-                _publish(con, store, active)
+                publish_views(con, store, active)
                 con.commit()
                 return active
     except STORAGE_ERRORS as exc:
