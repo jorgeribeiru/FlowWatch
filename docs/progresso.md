@@ -7,6 +7,16 @@ Base `origin/main` em `d0427e7`. [PR #5 integrado](https://github.com/jorgeribei
 - Bloco C em revisão final. Primeira família e R08/R09 integradas no [PR #4](https://github.com/jorgeribeiru/FlowWatch/pull/4) em `6b48940`, com [CI aprovada](https://github.com/jorgeribeiru/FlowWatch/actions/runs/53237501307). Segunda família e R10–R12 integradas no PR #5. Terceira família pronta para revisão conjunta. As 13 fontes sem edição validada continuam com pendências de publicação e dicionário.
 - **F02.14 pendente, última etapa obrigatória da Sprint 02.** Somente após a revisão conjunta dos blocos A, B e C, com entregas reunidas e lacunas documentadas. D1 fará inventário em leitura. D2 aplicará apenas a limpeza aprovada em conjunto, em branch separada, com testes dos dois perfis e possibilidade de reversão. Encerrar antes da F03.2.
 
+## R13 · Revisão do [PR #6](https://github.com/jorgeribeiru/FlowWatch/pull/6) · 02/01/2027
+
+**Reprodução.** No SHA `370aa18`, três dos sete testes externos falharam. Uma página histórica válida mascarava a falha do índice principal. Com HTTP 503 simulado e só dezembro confirmado, a sincronização registrava cinco pendências. As quatro edições reais de outubro e novembro passavam de `validated` para `unavailable` e recebiam uma tentativa fictícia. Também se reproduziu a alteração de um original de MQD preservado, tanto com 503 quanto com página vazia.
+
+**Correção.** Em `0063396`, a descoberta separa a leitura do índice das competências confirmadas. Os controles offline verificam as lacunas legítimas, o ZIP histórico, a recuperação sem duplicação e a reconsulta efetiva de URLs conhecidas. Em `44a25a3`, o teste com o kit integral confirma a prévia sem escrita, o código 2 e a paridade entre serviço, CLI e API. Resta uma pendência de MQD em dezembro. As quatro linhas de cobertura anteriores permanecem idênticas, com os mesmos hashes e datas. Nenhuma transferência e 5.101.906 registros verificados.
+
+**Portal real.** Às 00h52min13s de Brasília, o índice respondeu e janeiro de 2027 foi confirmado em banco temporário. Houve 15 pendências, 64 associações com temas, zero ZIPs e zero falhas de arquivo. Outubro a dezembro devolveram janeiro e permaneceram inconclusivos. As quatro edições locais ficaram intactas. A falha do índice foi simulada.
+
+**Validação.** Sete de sete testes externos da R13 e 41 regressões externas anteriores aprovados. A suíte passou nos 259 testes em 120,07 s, sendo 229 rápidos, 15 com o kit 01 e 15 com o kit 02, sem pulos. Ambiente sincronizado com lock, Ruff e formatação aprovados. Aguardar revisão conjunta do PR em rascunho antes da integração e da F02.14.
+
 ## F02.13 · Terceira família · 02/01/2027
 
 | Marco | Evidência |
