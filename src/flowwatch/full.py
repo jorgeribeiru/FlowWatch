@@ -13,10 +13,10 @@ from uuid import uuid4
 
 import duckdb
 
-from .analysis import PAYMENT_PAIRS_SQL
 from .ingest import KINDS, sources
 from .network import network_totals
 from .profiles import ensure_profile, profile
+from .rules import PAYMENT_PAIRS_SQL
 
 _ORIGIN = "https://dados.openfinancebrasil.org.br/arquivos/"
 MEMBER_LIMIT = 16 * 1024**3
