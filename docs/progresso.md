@@ -1,11 +1,33 @@
 # Sprint 02
 
-Base `origin/main` em `cc420c2`, [PR #2 integrado](https://github.com/jorgeribeiru/FlowWatch/pull/2) com o histórico dos nove commits e o conteúdo aprovado de `bfdb82c`. [CI pós-merge aprovada](https://github.com/jorgeribeiru/FlowWatch/actions/runs/53212584639). Branch atual `feat/s02-coleta-automatica`. Plano atualizado em `../FlowWatch_Kit_Sprint_02/FlowWatch_Sprint_02.md`.
+Base `origin/main` em `4930253`. [PR #3 integrado](https://github.com/jorgeribeiru/FlowWatch/pull/3) com os 19 commits e a mesma árvore de arquivos de `d58bf3f`. [CI pós-merge aprovada](https://github.com/jorgeribeiru/FlowWatch/actions/runs/53220441695) com 165 testes rápidos. Branch atual `feat/s02-chamadas-consentimentos`. Plano atualizado em `../FlowWatch_Kit_Sprint_02/FlowWatch_Sprint_02.md`.
 
-- Bloco A aprovado e integrado em 01/01/2027.
-- Bloco B implementado para revisão conjunta. A transferência de um ZIP publicado ao vivo continua pendente de disponibilidade na origem.
-- Bloco C pendente. F02.13 deve ampliar o histórico e a cobertura de todo o catálogo por família, com validação da granularidade de cada fonte. O inventário inicial tem 15 conjuntos, dos quais dois estão neste kit. Novos conjuntos devem entrar no inventário conforme descobertos.
+- Bloco A aprovado e integrado no [PR #2](https://github.com/jorgeribeiru/FlowWatch/pull/2) em `cc420c2`. [CI pós-merge aprovada](https://github.com/jorgeribeiru/FlowWatch/actions/runs/53212584639).
+- Bloco B aprovado e integrado. A transferência de um ZIP publicado ao vivo continua pendente de disponibilidade na origem.
+- Bloco C em andamento. Primeira família da F02.13 em revisão, com publicação analítica das duas novas fontes condicionada à obtenção das edições oficiais. Aguardar revisão conjunta antes da próxima família.
 - **F02.14 pendente, última etapa obrigatória da Sprint 02.** Somente após a revisão conjunta dos blocos A, B e C, com entregas reunidas e lacunas documentadas. D1 fará inventário em leitura. D2 aplicará apenas a limpeza aprovada em conjunto, em branch separada, com testes dos dois perfis e possibilidade de reversão. Encerrar antes da F03.2.
+
+## F02.13 · Primeira família em 01/01/2027
+
+| Commit | Evidência |
+| --- | --- |
+| `12cd446` | A primeira execução no Windows encontrou WinError 5 ao substituir o inventário. A repetição funcionou. O teste confirma repetição limitada e preservação do estado anterior diante de falha permanente. |
+| `23ed02d` | A carga dos dois funis e das chamadas de outubro reproduziu 2.673.617 linhas. Antes, a consulta geral omitia novembro de chamadas. Agora ela e a filtrada apontam a mesma lacuna, inclusive na API e na CLI. |
+| `bf6d1e3` | As oito comparações de mês e base conferem com os LEIA-ME. Os subtotais de cada papel reconciliam separadamente com os controles externos dos pares. A diferença permanece na rede. |
+| `0a83340` | Calendário e regras de agregação expostos na cobertura. ZIPs sintéticos verificam preservação, hash do dicionário, conflito de versão e recarga. Nenhuma métrica institucional foi habilitada sem o dicionário da edição. |
+
+**Consulta direta.** O catálogo anunciou apenas janeiro de 2027, com 15 conjuntos e 64 associações. A descoberta levou 1,185 s. A prévia levou 0,875 s e indicou 67.742.101.504 bytes livres. O formulário de outubro a dezembro de 2026 devolveu janeiro. A sincronização isolada em `.local/s02c/familia1.duckdb` foi repetida em 1,233 s com 15 pendências, zero falhas e zero bytes de ZIP. O link histórico de chamadas de APIs de novembro indicava 14,2 MB na página indexada. HEAD e GET retornaram 404. O índice legado e as cinco páginas legadas consultadas também responderam 404. Confira as [fontes, limites e critérios de retomada](chamadas-consentimentos.md).
+
+**Originais reais preservados.** A carga local mantém 5.101.906 linhas de fatos e acrescenta oito referências de rede extraídas dos dicionários. Nenhuma linha nova de `chamadas-de-apis` ou `consentimentos`. Contagens de chamadas válidas nas quatro bases, por mês civil, em unidades de chamadas.
+
+| Mês | Com par | Rede | Sem par | Sem par em pagamentos |
+| --- | ---: | ---: | ---: | ---: |
+| 2026-10 | 59.458.999.501 | 59.537.744.256 | 78.744.755 | 5.846.912 |
+| 2026-11 | 58.427.130.501 | 58.496.519.287 | 69.388.786 | 6.329.980 |
+
+**Validação local.** Ruff e formatação aprovados em 42 arquivos Python. A suíte passou nos 200 testes em 195,02 s, sem pulos. Foram 174 rápidos, 14 com o kit 01 e 12 com o kit 02. As duas suítes externas anteriores também passaram, com oito e sete casos respectivamente. A regressão real da cobertura levou 12,30 s e a recuperação offline com os quatro originais levou 36,06 s. BTG → Nu manteve −6,55 p.p. e BTG → Itaú, +8,83 p.p.
+
+**Retomada.** Repetir a prévia com os dois identificadores, conferir espaço e sincronizar. Validar os dicionários antes de modelar os campos físicos, comparar as chamadas por papel e reconciliar estoques na data de referência. Depois da revisão, a próxima família prevista trata disponibilidade e tempo de resposta por rota, sobrecarga e notas de resiliência. Não combinar percentis diários por média.
 
 ## Bloco B · evidências de 01/01/2027
 
@@ -73,7 +95,7 @@ Ruff e formatação aprovados. A suíte local passou nos 189 testes em 88,15 s, 
 
 Nos bancos temporários dos dois perfis, a comparação com o SQL de `88dfc7d` manteve os quatro pareceres Markdown idênticos. No JSON mudou apenas `queries.funil.sql`. BTG → Nu variou −6,55 p.p. e BTG → Itaú, +8,83 p.p. Das 2.166 observações de 04a, 99 tinham base zero em outubro e 190 em novembro. As etapas 05, 06 e 07 mantiveram 2.166 linhas HYBRID cada.
 
-O PR #3 continua em rascunho para revisão conjunta. A aquisição de ZIP ao vivo continua pendente. O diagnóstico de lacunas por conjunto em consultas com várias famílias fica para F02.13. F02.14 permanece após a revisão dos três blocos.
+Após a segunda revisão, o PR #3 foi aprovado em `d58bf3f` e integrado em `4930253`. A aquisição de ZIP ao vivo continua pendente. O diagnóstico de lacunas por conjunto passou à primeira família da F02.13. F02.14 permanece após a revisão dos três blocos.
 
 ## R03 · histórico do Bloco A
 

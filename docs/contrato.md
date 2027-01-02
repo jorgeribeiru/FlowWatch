@@ -65,6 +65,14 @@ O funil habilita `stages`. Para `payment_conversion`, exige-se mês civil fechad
 
 A exportação acrescenta ao nome 20 dígitos hexadecimais do SHA-256 do conteúdo JSON e Markdown, incluindo versões e hashes das fontes. Uma nova edição gera outro par de caminhos. Uma repetição idêntica reutiliza os arquivos. Se o conteúdo existente divergir, a exportação para sem substituí-lo.
 
+## F02.13 · Chamadas de APIs e consentimentos
+
+A [modelagem da primeira família](chamadas-consentimentos.md) detalha as fontes, unidades, dimensões, regras de agregação e limites. A resposta de cobertura inclui `gaps`, com `dataset`, `start`, `end` e estado `missing_file` para cada faixa consecutiva ausente. O intervalo é inclusivo. Cada limite omitido usa o extremo conhecido nos conjuntos selecionados. Sem inventário suficiente, os limites desconhecidos ficam nulos. Para um filtro temporal, `requested.dataset` continua sendo uma string para um conjunto, uma lista para vários ou nulo para todos. O filtro é repetível em `sync`, `coverage` e `GET /coverage`.
+
+Nas linhas das fontes institucionais, `methodology` informa dimensões conceituais, agregação e janela da metodologia. `partial` compara a data declarada ao fim da janela e fica nulo sem data. Esse metadado não certifica que todos os dias ou instituições foram observados. O campo `dictionary_sha256` do original recebido registra o hash dos bytes do LEIA-ME quando presente. A validação de CRC não habilita indicadores.
+
+O catálogo acrescenta `pair-clients`, `pair-servers` e `call-balance`. Cada linha identifica arquivo, escopo, revisão, hash e data de cobertura. A referência da rede vem da seção mensal do LEIA-ME de chamadas por par. O carregador registra as referências por mês, versão, hash e base na tabela `referencias_rede`. Só as edições ativas participam das consultas. Bancos integrais anteriores recebem as referências ao repetir `load --profile integral` com o manifesto confiável.
+
 ## Ingestão e versões do perfil demo
 
 `flowwatch.ingest.load(data_dir, db)` recebe dois caminhos, o diretório de entrada e o arquivo DuckDB. Retorna a lista ordenada de metadados ativos, também acessível com `flowwatch.ingest.sources(con)`. As chaves são `kind`, `mes`, `versao`, `arquivo`, `sha256`, `bytes`, `linhas`, `cobertura`, `cliente_id` e `servidor_id`. Os dois IDs delimitam o recorte de chamadas. O funil integral deixa esses campos nulos no catálogo.

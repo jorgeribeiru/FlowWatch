@@ -25,6 +25,14 @@ uv run --locked flowwatch sync @escopo
 uv run --locked flowwatch coverage @escopo
 ```
 
+Na [primeira família da F02.13](docs/chamadas-consentimentos.md), repita `--dataset` para consultar várias fontes. Cada intervalo ausente aparece em `gaps` com o respectivo conjunto. A prévia consulta o portal e `coverage` consulta o inventário local da última sincronização.
+
+```powershell
+$familia = @('--dataset', 'chamadas-de-apis', '--dataset', 'consentimentos', '--start', '2026-10', '--end', '2026-11')
+uv run --locked flowwatch sync @familia --preview
+uv run --locked flowwatch coverage @familia
+```
+
 Repita `sync` após interrupções. Para reconsultar também URLs oficiais conhecidas que saíram do catálogo, inclua `--recheck-known` na prévia e na execução. Uma pendência ou um 404 preserva a edição local aprovada. O código de saída 0 inclui meses ainda sem publicação. O código 2 com resultado JSON indica falha parcial ou de descoberta, detalhada em `issues` ou `rows`. O código 1 indica erro da operação. O Agendador do Windows pode executar [scripts/sync.ps1](scripts/sync.ps1) diariamente. Consulte o [guia de operação](docs/coleta.md) para ativar, verificar e desativar o agendamento.
 
 ## Instalação e demonstração integral
@@ -84,6 +92,9 @@ uv run flowwatch catalog flows --profile integral
 uv run flowwatch catalog institutions --profile integral --client $btg
 uv run flowwatch catalog routes --profile integral --base pcm_reports_payments
 uv run flowwatch catalog coverage --profile integral
+uv run flowwatch catalog call-balance --profile integral
+uv run flowwatch catalog pair-clients --profile integral --client $btg --base pcm_reports_payments
+uv run flowwatch catalog pair-servers --profile integral --server $itau --base pcm_reports_payments
 uv run flowwatch catalog stages --profile integral --flow vinculo-de-conta
 uv run flowwatch catalog volumes --profile integral --base pcm_reports_payments --endpoint /payments/v5/consents --start 2026-11
 uv run flowwatch catalog reconciliation --profile integral --start 2026-11 --end 2026-11 --client $btg --server $itau
@@ -132,6 +143,8 @@ $base = 'http://127.0.0.1:8000'
 $filtros = 'client=0bd0b05e-ce18-5105-bbe9-ddf16a79eff9&server=926e3037-a685-553c-afa3-f7cb46ff8084&before=2026-10&after=2026-11&cutoff=500'
 Invoke-RestMethod "$base/health"
 Invoke-RestMethod "$base/coverage"
+Invoke-RestMethod "$base/coverage?dataset=chamadas-de-apis&dataset=consentimentos&start=2026-10&end=2026-11"
+Invoke-RestMethod "$base/catalog/call-balance?base=pcm_reports_payments"
 Invoke-RestMethod "$base/coverage?dataset=funil-de-conversao&start=2026-10"
 Invoke-RestMethod "$base/catalog/coverage"
 Invoke-RestMethod "$base/catalog/reconciliation?start=2026-11&end=2026-11"
