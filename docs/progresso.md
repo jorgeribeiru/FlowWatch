@@ -1,11 +1,27 @@
 # Sprint 02
 
-Base `origin/main` em `4930253`. [PR #3 integrado](https://github.com/jorgeribeiru/FlowWatch/pull/3) com os 19 commits e a mesma árvore de arquivos de `d58bf3f`. [CI pós-merge aprovada](https://github.com/jorgeribeiru/FlowWatch/actions/runs/53220441695) com 165 testes rápidos. Branch atual `feat/s02-chamadas-consentimentos`. Plano atualizado em `../FlowWatch_Kit_Sprint_02/FlowWatch_Sprint_02.md`.
+Base `origin/main` em `6b48940`. [PR #4 integrado](https://github.com/jorgeribeiru/FlowWatch/pull/4) com os dez commits sobre `4930253`. A árvore `88f9165c` é idêntica à de `28f86b0`. [CI pós-merge aprovada](https://github.com/jorgeribeiru/FlowWatch/actions/runs/53237501307) com 183 testes rápidos. Branch atual `feat/s02-resiliencia-apis`. Plano atualizado em `../FlowWatch_Kit_Sprint_02/FlowWatch_Sprint_02.md`.
 
 - Bloco A aprovado e integrado no [PR #2](https://github.com/jorgeribeiru/FlowWatch/pull/2) em `cc420c2`. [CI pós-merge aprovada](https://github.com/jorgeribeiru/FlowWatch/actions/runs/53212584639).
-- Bloco B aprovado e integrado. A transferência de um ZIP publicado ao vivo continua pendente de disponibilidade na origem.
-- Bloco C em andamento. Primeira família da F02.13 em revisão, com publicação analítica das duas novas fontes condicionada à obtenção das edições oficiais. Aguardar revisão conjunta antes da próxima família.
+- Bloco B aprovado e integrado no [PR #3](https://github.com/jorgeribeiru/FlowWatch/pull/3) em `4930253` com os 19 commits e a mesma árvore de `d58bf3f`. [CI pós-merge aprovada](https://github.com/jorgeribeiru/FlowWatch/actions/runs/53220441695).
+- Bloco C em andamento. Primeira família e R08/R09 aprovadas e integradas. Segunda família em revisão. A análise institucional das duas famílias depende das edições oficiais. Aguardar revisão conjunta antes da terceira família.
 - **F02.14 pendente, última etapa obrigatória da Sprint 02.** Somente após a revisão conjunta dos blocos A, B e C, com entregas reunidas e lacunas documentadas. D1 fará inventário em leitura. D2 aplicará apenas a limpeza aprovada em conjunto, em branch separada, com testes dos dois perfis e possibilidade de reversão. Encerrar antes da F03.2.
+
+## F02.13 · Segunda família · 01/01/2027
+
+| Marco | Evidência |
+| --- | --- |
+| `92e39ba` | Os cinco documentos externos da Sprint 02 presentes na raiz ficam fora do Git. |
+| `d6e7bd2` | Consulta `daily-failures`, filtros, fechamento, diagnóstico dos períodos, paridade CLI/API e controle do CSV independente do SQL. |
+| `e169b0d` | Cobertura das oito fontes, janelas, metadados e orientação de retomada. ZIPs sintéticos verificam versão, mês divergente, repetição, conflito e separação dos métodos. |
+
+**Portal ao vivo.** Em 01/01/2027 às 23h45min11s de Brasília, o inventário da primeira família foi atualizado pelo coletor. Janeiro era a única competência anunciada. Foram 15 conjuntos em 64 associações, zero links ZIP e 126.538.432.512 bytes livres na prévia. A sincronização registrou 15 pendências de mês em curso, sem falhas, downloads ou novas observações. A consulta direta para novembro devolveu janeiro e as quatro páginas de metodologia não exibiram ZIPs. As duas fontes institucionais anteriores e as oito desta família aguardam publicação. Confira o [estado individual e a retomada](resiliencia.md).
+
+**Dados reais.** Reconstrução isolada com os quatro originais em 15,578 s, 5.101.906 linhas verificadas e 111.775.671 bytes locais no ensaio. A consulta de novembro levou 0,109 s no serviço e retornou 1.976 grupos de 76 servidores na rota de consentimentos de pagamentos. Leitura direta do CSV, SQL de controle e CLI confirmaram o pico em 03/11. O Banco do Brasil aparece como servidor em 16.060 falhas entre 62.960 válidas, 25,51%. O dia concentrou 16.796 das 82.952 falhas da rota no mês. Nenhuma evidência de código 529, duração de indisponibilidade ou latência pode ser extraída desse agregado.
+
+**Validação.** `uv sync --locked`, Ruff e formatação aprovados. 198 rápidos em execução separada. A suíte completa passou nos 225 testes em 140,97 s, com 14 do kit 01 e 13 do kit 02, sem pulos. Os 24 casos externos das revisões anteriores passaram fora da suíte. A recuperação offline com os quatro originais levou 22,57 s. O novo controle independente do CSV levou 4,70 s.
+
+**Simulações e limites.** Dois métodos para a mesma rota preservaram dez válidas e três falhas. A reativação do interpretador de chamadas por par recuperou uma edição preservada sem novo download. Não há interpretador habilitado para os oito conjuntos sem dicionário conferido. Aguardar revisão conjunta, repetir descoberta e prévia antes de nova coleta. A conferência de alterações manuais em `referencias_rede` continua registrada para avaliação futura.
 
 ## Revisão do [PR #4](https://github.com/jorgeribeiru/FlowWatch/pull/4) · R08 e R09
 
