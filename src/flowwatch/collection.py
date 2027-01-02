@@ -6,6 +6,7 @@ import os
 import re
 import shutil
 import tempfile
+import time
 import zipfile
 import zlib
 from calendar import monthrange
@@ -73,6 +74,13 @@ def _lock(folder):
 def _save(path, state):
     tmp = path.with_suffix(".tmp")
     tmp.write_text(json.dumps(state, ensure_ascii=False, sort_keys=True), encoding="utf-8")
+    # Leitores externos no Windows podem bloquear uma troca atômica por instantes.
+    for delay in (0.05, 0.15, 0.3):
+        try:
+            tmp.replace(path)
+            return
+        except PermissionError:
+            time.sleep(delay)
     tmp.replace(path)
 
 

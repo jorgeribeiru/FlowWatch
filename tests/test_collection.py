@@ -14,7 +14,7 @@ from test_full import CALL, CALLS, FINISH, FUNNEL, PAYMENT, manifest, package
 
 from flowwatch.api import create_app
 from flowwatch.cli import main
-from flowwatch.collection import _lock, coverage, sync
+from flowwatch.collection import _lock, _save, coverage, sync
 from flowwatch.full import load_full
 from flowwatch.portal import HOME
 from flowwatch.service import catalog, verify
@@ -291,6 +291,27 @@ def test_sync_cannot_replace_demo(local_case, tmp_path):
     with pytest.raises(ValueError, match="banco integral"):
         sync(db, http=Portal(tmp_path))
     assert verify(db)["rows"] == 16
+
+
+def test_transient_inventory_lock_and_permanent_failure(tmp_path, monkeypatch):
+    path = tmp_path / "estado.json"
+    _save(path, {"revision": 1})
+    replace = Path.replace
+    attempts = []
+
+    def blocked(source, target):
+        attempts.append(target)
+        if len(attempts) != 3:
+            raise PermissionError
+        return replace(source, target)
+
+    monkeypatch.setattr(Path, "replace", blocked)
+    monkeypatch.setattr("flowwatch.collection.time.sleep", lambda _: None)
+    _save(path, {"revision": 2})
+    with pytest.raises(PermissionError):
+        _save(path, {"revision": 3})
+    assert attempts == [path] * 7
+    assert json.loads(path.read_text(encoding="utf-8")) == {"revision": 2}
 
 
 def test_locks_scope_and_disk_guard(tmp_path, monkeypatch):
