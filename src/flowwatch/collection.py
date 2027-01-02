@@ -176,6 +176,12 @@ def _methodology(dataset, month, until):
     )
 
 
+def _inconclusive(state, month):
+    return month in state.get("inconclusive_months", ()) or (
+        state.get("catalog_unreadable", False) and month not in state.get("confirmed_months", ())
+    )
+
+
 def coverage(db: Path, *, dataset=None, start=None, end=None):
     """Fotografia da coleta e edição analítica efetivamente selecionada no DuckDB."""
     dataset = _validate(dataset, start, end)
@@ -208,10 +214,7 @@ def coverage(db: Path, *, dataset=None, start=None, end=None):
         if name in resilience.RESILIENCE or name in reporting.REPORTING:
             family = reporting if name in reporting.REPORTING else resilience
             row["methodology"] = family.methodology(name, row["month"], until)
-            inconclusive = state.get("catalog_unreadable") or row["month"] in state.get(
-                "inconclusive_months", []
-            )
-            row["next_step"] = resilience.next_step(row, inconclusive)
+            row["next_step"] = resilience.next_step(row, _inconclusive(state, row["month"]))
             if name in reporting.REPORTING:
                 row["next_step"] += " " + reporting.REPORTING[name]
         result.append(
@@ -249,6 +252,7 @@ def _diagnose(state, inventory, dataset, start, end):
     result = dict(
         issues=list(state["issues"]),
         gaps=[],
+        confirmed_months=state.get("confirmed_months", []),
         inconclusive_months=sorted(unknown),
         catalog_unreadable=state.get("catalog_unreadable", False),
     )
@@ -257,6 +261,7 @@ def _diagnose(state, inventory, dataset, start, end):
         result["requested"] = dict(dataset=requested, start=start, end=end)
     names = dataset or (state.get("catalog_datasets", []) if start or end else ())
     months = {name: set() for name in names}
+    missing = {}
     bounds = set()
     for row in inventory:
         month = row["month"]
@@ -266,6 +271,8 @@ def _diagnose(state, inventory, dataset, start, end):
         available = months.setdefault(row["dataset"], set())
         if not row.get("missing") or row.get("active") or row.get("original"):
             available.add(month)
+        elif month not in unknown:
+            missing.setdefault(row["dataset"], set()).add(month)
     first = start or min(bounds, default=None)
     last = end or max(bounds, default=None)
     if result["catalog_unreadable"]:
@@ -282,7 +289,17 @@ def _diagnose(state, inventory, dataset, start, end):
     if not months and (start or end):
         months[None] = set()
     for name, present in sorted(months.items()):
-        if not first or not last or first > last:
+        if result["catalog_unreadable"] and result["confirmed_months"]:
+            # Não estender o acervo até uma página histórica isolada. Ausências
+            # identificadas nas páginas lidas continuam registradas por conjunto.
+            ranges = []
+            for month in sorted(missing.get(name, ())):
+                if first <= month <= last:
+                    if ranges and _ordinal(ranges[-1][1]) + 1 == _ordinal(month):
+                        ranges[-1] = (ranges[-1][0], month)
+                    else:
+                        ranges.append((month, month))
+        elif not first or not last or first > last:
             ranges = [(start, end)]
         else:
             ranges = []
@@ -331,15 +348,17 @@ def _selected(row, dataset, start, end):
 
 def _plan(db, http, state, dataset, start, end, recheck_known, check_months):
     found = discover(http, check_months=check_months)
-    for field in ("issues", "inconclusive_months", "catalog_unreadable"):
+    for field in ("issues", "confirmed_months", "inconclusive_months", "catalog_unreadable"):
         state[field] = found[field]
-    unknown = set(found["inconclusive_months"])
-    readable = set(found["months"]) - unknown
+    readable = set(found["confirmed_months"])
     items = {f"{r['month']}_{r['dataset']}": r for r in found.pop("items")}
     if items and not dataset:
-        state["catalog_datasets"] = sorted({r["dataset"] for r in items.values()})
+        names = {r["dataset"] for r in items.values()}
+        if state["catalog_unreadable"]:
+            names.update(state.get("catalog_datasets", []))
+        state["catalog_datasets"] = sorted(names)
     for key, old in state["rows"].items():
-        inconclusive = state["catalog_unreadable"] or old["month"] in unknown
+        inconclusive = _inconclusive(state, old["month"])
         item = items.setdefault(
             key,
             dict(

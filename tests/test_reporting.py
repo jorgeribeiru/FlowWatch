@@ -30,6 +30,83 @@ class ReportingSite:
         )
 
 
+class PartialIndex(Portal):
+    """O índice e o formulário histórico podem ter disponibilidade diferente."""
+
+    failure = None
+
+    def page(self, url):
+        if url == HOME:
+            if self.failure == "503":
+                raise OSError("HTTP 503")
+            if self.failure == "empty":
+                return ""
+            return super().page(url)
+        month = url.split("?mes=")[1]
+        listing = f'<select name="mes"><option selected value="{month}"></option></select>'
+        if month == "2026-12":
+            return listing + '<li data-conjunto="mqd"></li>'
+        assert month == "2026-11"
+        return listing + '<a href="/arquivos/2026-11_reporte-nota.zip">ZIP</a>'
+
+
+@pytest.mark.parametrize("failure", ["503", "empty"])
+def test_partial_index_keeps_unseen_archive_and_recovers(tmp_path, monkeypatch, failure):
+    db = tmp_path / "archive.duckdb"
+    site = PartialIndex(tmp_path)
+    site.files = {"mqd": synthetic(1)}
+    monkeypatch.setattr("flowwatch.collection._now", lambda: "2027-01-01T12:00:00Z")
+    [old] = sync(db, http=site)["rows"]
+    site.failure = failure
+    site.requests.clear()
+    monkeypatch.setattr("flowwatch.collection._now", lambda: "2027-01-02T12:00:00Z")
+    options = dict(http=site, check_months=["2026-12"])
+    preview = sync(db, preview=True, **options)
+    assert coverage(db)["rows"] == [old]
+    result = sync(db, **options)
+    for report in (preview, result, coverage(db)):
+        assert report["catalog_unreadable"] and report["issues"]
+        assert report["confirmed_months"] == ["2026-12"]
+        assert not report["gaps"]  # novembro não foi consultado
+    assert result["pending"] == 1 and not site.requests
+    oct_row, dec_row = result["rows"]
+    assert "descoberta" in oct_row["next_step"]
+    assert oct_row == {**old, "next_step": oct_row["next_step"]}
+    assert dec_row["status"] == "unavailable" and "publicar" in dec_row["next_step"]
+
+    recheck = sync(db, recheck_known=True, **options)
+    assert recheck["unchanged"] == 1 and len(site.requests) == 1
+    assert recheck["rows"][0]["last_attempt"] != old["last_attempt"]
+    site.failure = None
+    clean = sync(db, http=site)
+    assert not clean["catalog_unreadable"] and clean["unchanged"] == 1
+    assert len(clean["rows"][0]["editions"]) == 1
+
+
+def test_partial_index_accepts_historical_zip_and_preserves_confirmed_gaps(tmp_path):
+    db = tmp_path / "history.duckdb"
+    site = PartialIndex(tmp_path)
+    site.failure = "503"
+    site.files = {"reporte-nota": synthetic(2, month="2026-11", day=30)}
+    options = dict(http=site, check_months=["2026-11", "2026-12"])
+    preview = sync(db, preview=True, **options)
+    result = sync(db, **options)
+    assert result["catalog_unreadable"] and result["changed"] == 1
+    assert result["confirmed_months"] == ["2026-11", "2026-12"]
+    assert (
+        result["gaps"]
+        == preview["gaps"]
+        == coverage(db)["gaps"]
+        == [
+            dict(dataset="mqd", start="2026-11", end="2026-11", status="missing_file"),
+            dict(dataset="reporte-nota", start="2026-12", end="2026-12", status="missing_file"),
+        ]
+    )
+    [row] = [r for r in result["rows"] if r["preserved"]]
+    assert row["version"] == 2 and "dicionário" in row["next_step"]
+    assert sync(db, **options)["unchanged"] == 1
+
+
 @pytest.mark.anyio
 async def test_reporting_gaps_provenance_and_parity(tmp_path, capsys):
     db = tmp_path / "pending.duckdb"

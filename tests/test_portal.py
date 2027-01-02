@@ -56,6 +56,15 @@ def test_wrong_selected_month_is_not_substituted():
     assert [r["month"] for r in report["items"]] == ["2027-01"]
 
 
+def test_empty_index_with_selector_does_not_consume_explicit_month():
+    select = '<select name="mes"><option selected value="2026-12"></option></select>'
+    site = Site({HOME: select, HOME + "?mes=2026-12": select + '<li data-conjunto="mqd"></li>'})
+    result = discover(site, check_months=["2026-12"])
+    assert result["catalog_unreadable"] and result["issues"]
+    assert result["confirmed_months"] == ["2026-12"] and not result["inconclusive_months"]
+    assert [row["dataset"] for row in result["items"]] == ["mqd"]
+
+
 def test_explicit_history_uses_form_even_outside_selector(tmp_path, monkeypatch, capsys):
     current = (
         '<select name="mes"><option value="2027-01" selected></option></select>'
