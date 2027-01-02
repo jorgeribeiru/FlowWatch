@@ -6,17 +6,23 @@ import re
 import shutil
 import tempfile
 import zipfile
-import zlib
 from datetime import date, datetime
 from pathlib import Path
-from uuid import uuid4
 
 import duckdb
 
 from .network import network_totals
 from .rules import PAYMENT_PAIRS_SQL
 from .storage import KINDS, schema, sources
-from .storage.profiles import ensure_profile, profile
+from .storage.artifacts import (
+    STORAGE_ERRORS,
+    file_hash,
+    publish_files,
+    quarantine_original,
+    store_path,
+    verify_artifacts,
+)
+from .storage.profiles import ensure_profile
 
 _ORIGIN = "https://dados.openfinancebrasil.org.br/arquivos/"
 MEMBER_LIMIT = 16 * 1024**3
@@ -62,11 +68,6 @@ _VALID = {
              OR (desfecho='error' AND classe_de_erro IN ('client','server')))
     """,
 }
-
-
-def _hash(path: Path) -> str:
-    with path.open("rb") as stream:
-        return hashlib.file_digest(stream, "sha256").hexdigest()
 
 
 def _identity(filename: str) -> tuple[str, str]:
@@ -155,10 +156,10 @@ def inspect_original(path: Path, filename: str) -> dict:
             versao=fields["versao"],
             linhas=fields["linhas"],
             data_geracao_utc=fields["gerado_em"],
-            sha256_do_zip=_hash(path),
+            sha256_do_zip=file_hash(path),
             origem=_ORIGIN + filename,
         )
-    except _ERRORS as exc:
+    except STORAGE_ERRORS as exc:
         raise ValueError(f"Erro ao inspecionar {filename}: {exc}") from exc
 
 
@@ -226,7 +227,7 @@ def _silver(con, work, meta):
         [str(target)],
     ).fetchone():
         raise ValueError("Etapa repetida no funil ou pagamento com 04a/10 inválidos")
-    meta["sha256_parquet"] = _hash(target)
+    meta["sha256_parquet"] = file_hash(target)
 
 
 def _manifest(root):
@@ -282,7 +283,7 @@ def _prepare(con, root, store, work, meta):
     if not source.resolve().is_relative_to(root.resolve()):
         raise ValueError("Arquivo fora do kit")
     shutil.copyfile(source, original)
-    if _hash(original) != meta["sha256"]:
+    if file_hash(original) != meta["sha256"]:
         raise ValueError("SHA-256 do ZIP divergente")
     if meta["origem"] != _ORIGIN + Path(meta["arquivo"]).name:
         raise ValueError("Origem inválida")
@@ -327,46 +328,9 @@ def _publish(con, store, active):
         con.execute(f"CREATE OR REPLACE VIEW {kind} AS {query}")
 
 
-_ERRORS = (
-    ValueError,
-    TypeError,
-    OSError,
-    csv.Error,
-    duckdb.Error,
-    zipfile.BadZipFile,
-    zlib.error,
-    RuntimeError,
-    EOFError,
-)
-
-
-def verify_artifacts(con: duckdb.DuckDBPyConnection, db: Path) -> None:
-    """Conferir cada partição ativa, inclusive as ausentes do lote atual."""
-    if profile(con) != "integral":
-        return
-    store = Path(str(db.resolve()) + ".files")
-    for source in sources(con):
-        try:
-            original = store / source["bronze"]
-            if _hash(original) != source["sha256"]:
-                raise ValueError("SHA-256 do ZIP divergente")
-            if _hash(store / source["parquet"]) != source["sha256_parquet"]:
-                raise ValueError("SHA-256 do Parquet divergente")
-            # O ZIP conferido pelo hash é a referência para o dicionário extraído.
-            with zipfile.ZipFile(original) as archive:
-                dictionary = archive.read("LEIA-ME.txt")
-            with (store / source["dicionario"]).open("rb") as stream:
-                if stream.read(len(dictionary) + 1) != dictionary:
-                    raise ValueError("Dicionário local alterado")
-        except _ERRORS as exc:
-            raise ValueError(
-                f"Integridade comprometida em {source['arquivo']} v{source['versao']}: {exc}"
-            ) from exc
-
-
 def load_full(root: Path, db: Path, *, collected_at: str | None = None) -> list[dict]:
     """Valida o lote completo antes da troca transacional das partições visíveis."""
-    store = Path(str(db.resolve()) + ".files")
+    store = store_path(db)
     try:
         if (
             collected_at is not None
@@ -391,24 +355,11 @@ def load_full(root: Path, db: Path, *, collected_at: str | None = None) -> list[
                     meta["coletado_em"] = collected_at
                     try:
                         files.update(_prepare(con, root, store, work, meta))
-                    except _ERRORS as exc:
-                        if (work / "original.zip").is_file():
-                            quarantine = store / "quarentena" / uuid4().hex
-                            quarantine.mkdir(parents=True)
-                            (work / "original.zip").rename(quarantine / "original.zip")
-                            (quarantine / "motivo.txt").write_text(
-                                f"{meta['arquivo']}\n{exc}", encoding="utf-8"
-                            )
+                    except STORAGE_ERRORS as exc:
+                        quarantine_original(store, work, meta["arquivo"], exc)
                         raise ValueError(f"{meta['arquivo']}: {exc}") from exc
                     (work / "dados.csv").unlink(missing_ok=True)
-                for src, dest in files.items():
-                    dest.parent.mkdir(parents=True, exist_ok=True)
-                    # Uma falha antes do commit pode ter deixado um artefato sem publicação.
-                    if dest.exists():
-                        if _hash(dest) != _hash(src):
-                            raise ValueError(f"Conflito de conteúdo em {dest.name}")
-                    else:
-                        src.rename(dest)
+                publish_files(files)
                 active = sources(con)
                 # Os dicionários já foram conferidos contra os originais desta transação.
                 for source in active:
@@ -433,5 +384,5 @@ def load_full(root: Path, db: Path, *, collected_at: str | None = None) -> list[
                 _publish(con, store, active)
                 con.commit()
                 return active
-    except _ERRORS as exc:
+    except STORAGE_ERRORS as exc:
         raise ValueError(f"Erro na carga integral de {root}: {exc}") from exc

@@ -5,10 +5,11 @@ from pathlib import Path
 
 from .. import reporting, resilience
 from ..storage import KINDS
+from ..storage.artifacts import store_path
 from ..transfer import Http
 from .diagnostics import INSTITUTIONAL, _validate, coverage
 from .editions import FAILURES, Editions, read_metadata
-from .inventory import _load, _lock, _save, _store
+from .inventory import _load, _lock, _save
 from .inventory import time as time
 from .planning import _plan
 
@@ -48,7 +49,7 @@ def sync(
         now=_now,
         archive_metadata=_archive_metadata,
     )
-    folder = _store(db) / "coleta"
+    folder = store_path(db) / "coleta"
     with _lock(folder):
         published = {}
         state = _load(db, published=published)

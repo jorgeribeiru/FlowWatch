@@ -1,13 +1,13 @@
 """Importação transacional dos CSVs do kit, por edição do portal."""
 
 import csv
-import hashlib
 import re
 from pathlib import Path
 
 import duckdb
 
 from . import KINDS, schema, sources
+from .artifacts import file_hash
 from .profiles import ensure_profile
 
 MANIFEST = "fontes/manifesto_originais.csv"
@@ -27,9 +27,8 @@ def _checksums(root: Path) -> dict[str, str]:
 
 
 def _verify(path: Path, expected: str | None) -> None:
-    with path.open("rb") as stream:
-        if hashlib.file_digest(stream, "sha256").hexdigest() != expected:
-            raise ValueError(f"SHA-256 ausente ou divergente em {path.name}")
+    if file_hash(path) != expected:
+        raise ValueError(f"SHA-256 ausente ou divergente em {path.name}")
 
 
 def _partitions(data_dir: Path):

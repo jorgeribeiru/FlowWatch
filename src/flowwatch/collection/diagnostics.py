@@ -8,7 +8,8 @@ from pathlib import Path
 from .. import reporting, resilience
 from ..analysis import _calendar
 from ..portal import MONTH, SLUG
-from .inventory import _load, _store
+from ..storage.artifacts import store_path
+from .inventory import _load
 
 INSTITUTIONAL = {"chamadas-de-apis", "consentimentos"}
 
@@ -63,9 +64,9 @@ def coverage(db: Path, *, dataset=None, start=None, end=None):
                 metrics = ["volumes"]
                 if active["payment"]:
                     metrics.append("payment_calls")
-        preserved = bool(edition) and (_store(db) / edition["path"]).is_file()
+        preserved = bool(edition) and (store_path(db) / edition["path"]).is_file()
         for original in row.get("editions", {}).values():
-            original["preserved"] = (_store(db) / original["path"]).is_file()
+            original["preserved"] = (store_path(db) / original["path"]).is_file()
         if row["status"] == "preserved" and not preserved:
             row.update(status="failed", reason="Original local ausente")
         name = row["dataset"]

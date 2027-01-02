@@ -11,8 +11,8 @@ from .analysis import analyze
 from .catalog import calls_closed, query_catalog
 from .contracts import Query, validate
 from .evidence import evidence, narrative
-from .full import verify_artifacts
 from .storage import sources
+from .storage.artifacts import verify_artifacts
 from .storage.demo import DEMO_CALL_BASE
 from .storage.profiles import profile
 

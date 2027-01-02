@@ -16,9 +16,9 @@ from urllib.parse import urlsplit
 import duckdb
 
 from .. import reporting
-from ..full import _hash, check_archive_limits, inspect_original, load_full
+from ..full import check_archive_limits, inspect_original, load_full
 from ..portal import MONTH
-from .inventory import _store
+from ..storage.artifacts import file_hash, store_path
 
 FAILURES = (
     OSError,
@@ -158,9 +158,9 @@ class Editions:
         if known and known["sha256"] != digest:
             raise ValueError(f"Conteúdo alterado sem mudança de versão (v{number})")
         relative = f"coleta/originais/{digest}.zip"
-        dest = _store(self.db) / relative
+        dest = store_path(self.db) / relative
         dest.parent.mkdir(parents=True, exist_ok=True)
-        if dest.exists() and _hash(dest) != digest:
+        if dest.exists() and file_hash(dest) != digest:
             raise ValueError("Original local divergente")
         path.replace(dest)
         return dict(
@@ -187,10 +187,10 @@ class Editions:
             ):
                 continue
             digest = edition["sha256"]
-            path = _store(self.db) / edition["path"]
+            path = store_path(self.db) / edition["path"]
             try:
                 if (digest, path) not in checked:
-                    if _hash(path) != digest:
+                    if file_hash(path) != digest:
                         raise ValueError("SHA-256 divergente")
                     checked[digest, path] = self.archive_metadata(path, row)
                 metadata = checked[digest, path]
@@ -234,7 +234,7 @@ class Editions:
         if active and active["version"] >= version:
             return False
         latest = history[version]
-        source = _store(self.db) / latest["path"]
+        source = store_path(self.db) / latest["path"]
         item = dict(dataset=row["dataset"], month=row["month"], url=latest["origin"])
         try:
             row["active"] = self._publish(source, item, latest["sha256"], history, recovery=latest)
@@ -247,12 +247,12 @@ class Editions:
         if (
             previous
             and item["dataset"] not in self.kinds
-            and not (_store(self.db) / previous["path"]).is_file()
+            and not (store_path(self.db) / previous["path"]).is_file()
         ):
             previous = None
         etag = None
         if previous and previous["origin"] == item["url"]:
-            if _hash(_store(self.db) / previous["path"]) != previous["sha256"]:
+            if file_hash(store_path(self.db) / previous["path"]) != previous["sha256"]:
                 raise ValueError("Integridade do original comprometida")
             probe = item.get("probe", {})
             if all(probe.get(k) in (None, previous.get(k)) for k in ("size", "etag", "modified")):
@@ -272,7 +272,7 @@ class Editions:
             return previous, False
         if before is None:
             output["downloaded_bytes"] += meta["size"]
-        digest = _hash(part)
+        digest = file_hash(part)
         if previous and previous["sha256"] == digest and previous["origin"] == item["url"]:
             part.unlink()
             original = previous
