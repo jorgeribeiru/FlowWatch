@@ -1,5 +1,21 @@
 # Operação da coleta local
 
+## Mapa do código
+
+As entradas continuam sendo `flowwatch.collection.sync` e `flowwatch.collection.coverage`. A CLI usa ambas e a API de leitura usa apenas a segunda.
+
+| Arquivo em `src/flowwatch/collection/` | Onde alterar cada regra |
+| --- | --- |
+| `__init__.py` | Prévia ou escrita, ordem das tentativas, contadores e persistência após cada item |
+| `inventory.py` | Bloqueio por banco, troca atômica com repetição, leitura do inventário e das revisões do DuckDB |
+| `diagnostics.py` | Filtros, indicadores, competências inconclusivas e lacunas por conjunto |
+| `planning.py` | Combinação do catálogo com o histórico, reconsulta de URLs e estimativa de espaço |
+| `editions.py` | Metadados, conflitos, recuperação, transferência, publicação e quarentena |
+
+`flowwatch.portal.discover` interpreta o catálogo e `flowwatch.transfer.Http` cuida de HTTPS e retomada. Ambos têm consumidores diretos e mantêm os caminhos originais. A cada chamada de `sync`, o coordenador usa o transporte e o relógio vigentes. A recuperação e a publicação recebem os mesmos limites e o mesmo leitor de metadados.
+
+Os testes internos usam `tests/support/` para o portal, ZIPs e transporte. As revisões externas ainda importam `Portal` de `test_collection`, os construtores de `test_full`, `synthetic` de `test_resilience` e `URL`, `Response` e `simulated` de `test_transfer`. Esses nomes apontam para as implementações compartilhadas.
+
 ## Fonte e escopo
 
 A página [Arquivos publicados](https://dados.openfinancebrasil.org.br/portal-de-dados/arquivos) oferece o formulário mensal `mes`. Na verificação de 01/01/2027 não foi identificada API pública documentada para esses arquivos mensais. A descoberta lê o HTML, as opções de competência, os identificadores `data-conjunto`, os temas `data-tipo` e os links de download. As chamadas transacionais de pagamento ficam fora da coleta.

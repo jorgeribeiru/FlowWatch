@@ -1,11 +1,25 @@
-# Sprint 02
+# Sprint 03 · Fase 0A
 
-Base `origin/main` em `b1a7dfe`. [PR #6 integrado](https://github.com/jorgeribeiru/FlowWatch/pull/6) com os oito commits sobre `d0427e7`. A árvore `69c743a5` é idêntica à de `90c1fa6`. [CI pós-merge aprovada](https://github.com/jorgeribeiru/FlowWatch/actions/runs/53246043616) com 229 testes rápidos. A revisão final da Sprint 02 ocorre em `chore/s02-limpeza`.
+Base da branch `refactor/s03-coleta` em `14ce28c`. O [PR #7](https://github.com/jorgeribeiru/FlowWatch/pull/7) encerrou a Sprint 02 com os dois commits originais, árvore `13dd4399` idêntica à aprovada e [CI verde](https://github.com/jorgeribeiru/FlowWatch/actions/runs/53248483538).
+
+## Coleta e testes · 02/01/2027
+
+- **Referência.** Antes das mudanças, passaram 229 testes rápidos, 15 de cada kit e 48 externos. Foram guardados oito arquivos de referência em diretório temporário. Os dois kits conferiram com as 33 entradas de SHA-256 e os cinco controles externos com os blocos de teste das revisões.
+- **Testes.** `2c0e30f` e `b13b707` eliminaram as oito importações entre testes e separaram sincronização, recuperação, arquivos preservados e cobertura. `e684bac` reforçou a verificação das esperas de escrita e acrescentou dois casos rápidos para reserva após download sem tamanho conhecido e leitura de metadados novos e legados.
+- **Pacote.** `6791efc`, `819b4ec` e `840a488` separaram o inventário, o diagnóstico, o planejamento e as edições da coordenação. Veja o [mapa da coleta](coleta.md#mapa-do-código). Os arquivos Python acima de 350 linhas passaram de cinco para três e os acima de 500 de três para um. O maior arquivo da coleta tem 296 linhas e o maior dos seus testes tem 307.
+- **Validação.** Python 3.12.16, duas instalações não editáveis com lock, ambos os SQL presentes, Ruff e formatação aprovados. Os 259 casos anteriores conservaram parâmetros e marcadores. Passaram 231 rápidos, 15 do kit 01, 15 do kit 02 e os 48 externos, total de 309 sem pulos. Com HTTP simulado, a R13 preservou as quatro edições reais e registrou só uma pendência de MQD. Um inventário sintético criado pela versão anterior recuperou a v2 sobre banco restaurado na v1 com resposta 304 e zero bytes baixados.
+- **Resultados.** Reconstrução fora do clone com 128.097 e 5.101.906 registros. As 12 consultas do README coincidiram entre CLI e API e com a base anterior. Os oito arquivos de BTG → Nu (−6,55 p.p.) e BTG → Itaú (+8,83 p.p.) mantiveram nomes e bytes. Em 03/11/2026, Banco do Brasil como servidor na rota de consentimentos de pagamentos manteve 16.060 falhas em 62.960 chamadas válidas (25,51%).
+
+Aguardar revisão conjunta do PR da 0A. A fase 0B não foi iniciada.
+
+# Sprint 02 · histórico integrado
+
+[PR #6 integrado](https://github.com/jorgeribeiru/FlowWatch/pull/6) em `b1a7dfe` com os oito commits sobre `d0427e7`. A árvore `69c743a5` é idêntica à de `90c1fa6`. [CI pós-merge aprovada](https://github.com/jorgeribeiru/FlowWatch/actions/runs/53246043616) com 229 testes rápidos.
 
 - Bloco A aprovado e integrado no [PR #2](https://github.com/jorgeribeiru/FlowWatch/pull/2) em `cc420c2`. [CI pós-merge aprovada](https://github.com/jorgeribeiru/FlowWatch/actions/runs/53212584639).
 - Bloco B aprovado e integrado no [PR #3](https://github.com/jorgeribeiru/FlowWatch/pull/3) em `4930253` com os 19 commits e a mesma árvore de `d58bf3f`. [CI pós-merge aprovada](https://github.com/jorgeribeiru/FlowWatch/actions/runs/53220441695).
 - Bloco C integrado. Primeira família e R08/R09 no [PR #4](https://github.com/jorgeribeiru/FlowWatch/pull/4) em `6b48940`, com [CI aprovada](https://github.com/jorgeribeiru/FlowWatch/actions/runs/53237501307). Segunda família e R10–R12 no [PR #5](https://github.com/jorgeribeiru/FlowWatch/pull/5) em `d0427e7`, com [CI aprovada](https://github.com/jorgeribeiru/FlowWatch/actions/runs/53241821328). Terceira família e R13 no PR #6. A [matriz de cobertura](reporte-qualidade.md) registra as 13 fontes que ainda aguardam edições e dicionários.
-- **F02.14 executada, em revisão conjunta.** Aguardar a decisão sobre o PR de encerramento. As seções abaixo da F02.14 registram a situação na data de cada marco.
+- **F02.14 concluída e integrada pelo PR #7.** As seções abaixo registram a situação na data de cada marco.
 
 ## F02.14 · Organização e validação final · 02/01/2027
 
