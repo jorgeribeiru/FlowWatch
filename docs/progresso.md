@@ -1,11 +1,23 @@
 # Sprint 02
 
-Base `origin/main` em `d0427e7`. [PR #5 integrado](https://github.com/jorgeribeiru/FlowWatch/pull/5) com os oito commits sobre `6b48940`. A árvore `d366157b` é idêntica à de `425ae7c`. [CI pós-merge aprovada](https://github.com/jorgeribeiru/FlowWatch/actions/runs/53241821328) com 208 testes rápidos. Branch atual `feat/s02-reporte-qualidade`. Plano em `../FlowWatch_Kit_Sprint_02/FlowWatch_Sprint_02.md`.
+Base `origin/main` em `b1a7dfe`. [PR #6 integrado](https://github.com/jorgeribeiru/FlowWatch/pull/6) com os oito commits sobre `d0427e7`. A árvore `69c743a5` é idêntica à de `90c1fa6`. [CI pós-merge aprovada](https://github.com/jorgeribeiru/FlowWatch/actions/runs/53246043616) com 229 testes rápidos. A revisão final da Sprint 02 ocorre em `chore/s02-limpeza`.
 
 - Bloco A aprovado e integrado no [PR #2](https://github.com/jorgeribeiru/FlowWatch/pull/2) em `cc420c2`. [CI pós-merge aprovada](https://github.com/jorgeribeiru/FlowWatch/actions/runs/53212584639).
 - Bloco B aprovado e integrado no [PR #3](https://github.com/jorgeribeiru/FlowWatch/pull/3) em `4930253` com os 19 commits e a mesma árvore de `d58bf3f`. [CI pós-merge aprovada](https://github.com/jorgeribeiru/FlowWatch/actions/runs/53220441695).
-- Bloco C em revisão final. Primeira família e R08/R09 integradas no [PR #4](https://github.com/jorgeribeiru/FlowWatch/pull/4) em `6b48940`, com [CI aprovada](https://github.com/jorgeribeiru/FlowWatch/actions/runs/53237501307). Segunda família e R10–R12 integradas no PR #5. Terceira família pronta para revisão conjunta. As 13 fontes sem edição validada continuam com pendências de publicação e dicionário.
-- **F02.14 pendente, última etapa obrigatória da Sprint 02.** Somente após a revisão conjunta dos blocos A, B e C, com entregas reunidas e lacunas documentadas. D1 fará inventário em leitura. D2 aplicará apenas a limpeza aprovada em conjunto, em branch separada, com testes dos dois perfis e possibilidade de reversão. Encerrar antes da F03.2.
+- Bloco C integrado. Primeira família e R08/R09 no [PR #4](https://github.com/jorgeribeiru/FlowWatch/pull/4) em `6b48940`, com [CI aprovada](https://github.com/jorgeribeiru/FlowWatch/actions/runs/53237501307). Segunda família e R10–R12 no [PR #5](https://github.com/jorgeribeiru/FlowWatch/pull/5) em `d0427e7`, com [CI aprovada](https://github.com/jorgeribeiru/FlowWatch/actions/runs/53241821328). Terceira família e R13 no PR #6. A [matriz de cobertura](reporte-qualidade.md) registra as 13 fontes que ainda aguardam edições e dicionários.
+- **F02.14 executada, em revisão conjunta.** Aguardar a decisão sobre o PR de encerramento. As seções abaixo da F02.14 registram a situação na data de cada marco.
+
+## F02.14 · Organização e validação final · 02/01/2027
+
+**D1.** Inventário somente para leitura na árvore integrada. Os 57 arquivos rastreados foram mantidos. Os dois perfis, os dois esquemas SQL, os controles conceituais, a CLI, a API e o script do Windows têm usos distintos. A inspeção das importações, dependências, testes e automações não identificou uma remoção segura de código ou dependência. O [README](../README.md#organização-local) identifica a disposição das pastas e o [contrato](contrato.md) enumera os 12 recursos atuais do catálogo.
+
+**D2.** Os documentos e as evidências foram consolidados fora do Git após conferência de tamanho e SHA-256. Os dois kits externos e os três ZIPs completos, incluindo a edição anterior do kit 02, foram verificados. A edição anterior tem plano e lista de hashes próprios. Para recuperar um item, consulte o mapa privado de origem, destino e SHA-256 em `../FlowWatch_Apoio/mapa-D2-final.csv`. Restaure em um caminho livre e confira o hash antes de usar. Os bancos, os históricos e o ambiente local conservaram seus conteúdos.
+
+**Comparação local.** A raiz passou de 33 para 14 entradas, excluindo `.git`. O total de arquivos ignorados caiu de 3.497 para 3.448. Foram consolidadas 39 duplicatas com 203.131.639 bytes de conteúdo e arquivados cinco arquivos com 215.965.311 bytes. Os cinco arquivos do cache do pytest foram transferidos para recuperação externa. O cache do Ruff permaneceu no clone por uso ativo. Arquivos transferidos não entram na economia de espaço. Nenhum dado local faz parte do PR.
+
+**Validação antes e depois.** Duas instalações independentes com `uv sync --locked --no-editable` incluíram os dois arquivos SQL. Ruff, formatação, 229 testes rápidos, 15 do kit 01, 15 do kit 02 e 48 externos passaram em cada rodada, sem pulos na suíte completa. Os 259 testes permanentes levaram 118,97 s antes da organização e 120,80 s depois. O ensaio offline de sincronização usou os quatro ZIPs reais. Com o índice simulado em falha, a R13 preservou as quatro edições e registrou apenas uma pendência.
+
+**Resultados.** Os perfis mantiveram 128.097 e 5.101.906 registros. Os quatro pareceres em JSON e Markdown permaneceram idênticos byte a byte. BTG → Nu manteve −6,55 p.p. e BTG → Itaú, +8,83 p.p., com série técnica do Itaú apenas no integral. O pico de 03/11 manteve 16.060 falhas entre 62.960 válidas. As 12 consultas do catálogo do README coincidiram entre CLI e API.
 
 ## R13 · Revisão do [PR #6](https://github.com/jorgeribeiru/FlowWatch/pull/6) · 02/01/2027
 
