@@ -237,7 +237,7 @@ def test_preview_revisions_rollbacks_and_unavailable_month(tmp_path):
     site.files.clear()
     empty = sync(db, http=site)
     assert empty["issues"] and empty["rows"][0]["validated"]
-    assert empty["rows"][0]["status"] == "unavailable"
+    assert empty["rows"] == [failure]  # O catálogo ilegível não substitui a última tentativa.
     assert verify(db)["rows"] == 2
     site.fail.clear()
     site.revise(3)
@@ -540,6 +540,97 @@ async def test_family_gaps_distinguish_missing_from_unavailable(tmp_path, capsys
     assert actual["rows"] == []
     assert actual["gaps"] == plan["gaps"] == coverage(historical, **period)["gaps"]
     assert [gap["dataset"] for gap in actual["gaps"]] == names
+
+
+class MonthlyPortal:
+    failure = None
+
+    def page(self, url):
+        month = "2027-01" if url == HOME else "2026-12"
+        if url != HOME:
+            if self.failure == "503":
+                raise OSError("HTTP 503")
+            if self.failure == "empty":
+                return "<html>Indisponível</html>"
+            if self.failure == "wrong":
+                month = "2027-01"
+        return (
+            f'<select name="mes"><option selected value="{month}"></option>'
+            '<option value="2026-12"></option></select>'
+            '<li data-conjunto="chamadas-de-apis"></li><li data-conjunto="consentimentos"></li>'
+        )
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize("failure", ["503", "wrong", "empty"])
+async def test_discovery_failure_keeps_month_and_filters(tmp_path, monkeypatch, capsys, failure):
+    site = MonthlyPortal()
+    db = tmp_path / "inventory.duckdb"
+    monkeypatch.setattr("flowwatch.collection.Http", lambda: site)
+    monkeypatch.setattr("flowwatch.collection._now", lambda: "2027-01-01T12:00:00+00:00")
+    initial = sync(db)
+    assert initial["pending"] == 4 and not initial["issues"]
+    monkeypatch.setattr("flowwatch.collection._now", lambda: "2027-01-02T12:00:00+00:00")
+    site.failure = failure
+    filters = dict(start="2026-12", end="2026-12")
+    args = ["--db", str(db), "--start", "2026-12", "--end", "2026-12"]
+    names = ["chamadas-de-apis", "consentimentos"]
+    assert main(["sync", *args, "--preview"]) == 2
+    plan = json.loads(capsys.readouterr().out)
+    assert not coverage(db)["issues"]
+    assert main(["sync", "--db", str(db)]) == 2
+    result = json.loads(capsys.readouterr().out)
+    for report in (plan, result):
+        assert not report["gaps"] and "2026-12" in report["issues"][0]
+        assert report["inconclusive_months"] == ["2026-12"]
+    assert result["rows"][:2] == initial["rows"][:2]
+    assert result["rows"][2]["last_attempt"] == result["checked_at"] != initial["checked_at"]
+    async with httpx.AsyncClient(
+        transport=httpx.ASGITransport(app=create_app(db)), base_url="http://local"
+    ) as api:
+        for datasets in ([], names[:1], names[1:], names):
+            options = [arg for name in datasets for arg in ("--dataset", name)]
+            assert main(["coverage", *args, *options]) == 0
+            cli = json.loads(capsys.readouterr().out)
+            params = dict(**filters, dataset=datasets)
+            assert (await api.get("/coverage", params=params)).json() == cli
+            assert cli == coverage(db, **params)
+            assert cli["issues"] == plan["issues"] and not cli["gaps"]
+            assert [r["dataset"] for r in cli["rows"]] == (datasets or names)
+    site.failure = None
+    clean = sync(db)
+    assert clean["pending"] == 4 and not clean["issues"] and not clean["gaps"]
+    assert not coverage(db)["issues"] and not coverage(db)["inconclusive_months"]
+
+
+def test_unreadable_index_cannot_invent_rows_or_gaps(tmp_path):
+    db = tmp_path / "empty.duckdb"
+    site = Portal(tmp_path)
+    site.files.clear()
+    period = dict(dataset="consentimentos", start="2026-12", end="2026-12")
+    result = sync(db, http=site, **period)
+    for report in (result, coverage(db, **period)):
+        assert report["catalog_unreadable"] and report["issues"]
+        assert not report["rows"] and not report["gaps"]
+
+
+def test_inconclusive_month_without_history_splits_real_gaps(tmp_path):
+    site = MonthlyPortal()
+    site.failure = "empty"
+    db = tmp_path / "new.duckdb"
+    filters = dict(dataset="consentimentos", start="2026-11", end="2027-02")
+    plan = sync(db, http=site, preview=True, **filters)
+    result = sync(db, http=site, **filters)
+    assert [row["month"] for row in result["rows"]] == ["2027-01"]
+    assert plan["gaps"] == result["gaps"] == coverage(db, **filters)["gaps"]
+    assert [(g["start"], g["end"]) for g in plan["gaps"]] == [
+        ("2026-11", "2026-11"),
+        ("2027-02", "2027-02"),
+    ]
+    for dataset in (None, "consentimentos", ["consentimentos", "chamadas-de-apis"]):
+        period = dict(dataset=dataset, start="2026-12", end="2026-12")
+        for r in (sync(db, http=site, preview=True, **period), coverage(db, **period)):
+            assert r["issues"] and not r["gaps"] and not r.get("items") and not r.get("rows")
 
 
 def test_gaps_include_whole_missing_dataset_and_merge_consecutive_months(tmp_path):

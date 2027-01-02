@@ -85,10 +85,13 @@ def discover(http):
     entries = {}
     issues = []
     months = set()
+    inconclusive = set()
     while pending:
         requested = min(pending)
         pending.remove(requested)
         visited.add(requested)
+        if requested:
+            inconclusive.add(requested)
         url = HOME + ("?mes=" + requested if requested else "")
         page = _Listing()
         try:
@@ -104,11 +107,18 @@ def discover(http):
         month = page.selected or requested
         if month:
             visited.add(month)
+            inconclusive.add(month)
         months.update(page.months)
         pending.update(page.months - visited)
         pending.difference_update(visited)
         if not page.entries:
-            issues.append(f"{url}: catálogo vazio ou estrutura desconhecida")
+            issues.append(f"{url}: catálogo vazio ou estrutura desconhecida ({month or 'índice'})")
+            continue
+        linked = {entry[2] for entry in page.entries if entry[2]}
+        if requested and not page.selected and requested not in linked:
+            issues.append(f"{url}: não foi possível confirmar a competência solicitada")
+            continue
+        inconclusive.discard(month)
         for dataset, theme, linked_month, link in page.entries:
             key = (dataset, linked_month or month)
             if not key[1]:
@@ -133,9 +143,10 @@ def discover(http):
                     item.update(url=link, reason=None)
     if not entries and not issues:
         issues.append("Nenhuma competência identificada no catálogo")
-    # Uma família ausente em uma das competências não desaparece do inventário.
+    # O seletor anuncia meses antes de sabermos se a página deles é legível.
+    readable = months - inconclusive
     for dataset in sorted({d for d, _ in entries}):
-        for month in months:
+        for month in readable:
             entries.setdefault(
                 (dataset, month),
                 dict(
@@ -150,6 +161,8 @@ def discover(http):
     return dict(
         catalog=HOME,
         months=sorted(months),
+        inconclusive_months=sorted(inconclusive),
+        catalog_unreadable=not months,
         issues=issues,
         items=[entries[key] for key in sorted(entries)],
     )

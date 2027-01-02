@@ -219,14 +219,7 @@ def coverage(db: Path, *, dataset=None, start=None, end=None):
         profile="integral",
         checked_at=state.get("checked_at"),
         rows=result,
-        **_diagnose(
-            state["rows"].values(),
-            dataset,
-            start,
-            end,
-            state["issues"],
-            state.get("catalog_datasets", []),
-        ),
+        **_diagnose(state, state["rows"].values(), dataset, start, end),
     )
 
 
@@ -238,13 +231,19 @@ def _label(n):
     return f"{n // 12:04d}-{n % 12 + 1:02d}"
 
 
-def _diagnose(inventory, dataset, start, end, issues, catalog_datasets=()):
+def _diagnose(state, inventory, dataset, start, end):
     """Comparar cada conjunto com a mesma janela sem fabricar linhas de dados."""
-    result = dict(issues=list(issues), gaps=[])
+    unknown = set(state.get("inconclusive_months", []))
+    result = dict(
+        issues=list(state["issues"]),
+        gaps=[],
+        inconclusive_months=sorted(unknown),
+        catalog_unreadable=state.get("catalog_unreadable", False),
+    )
     if start or end:
         requested = dataset[0] if len(dataset) == 1 else list(dataset) or None
         result["requested"] = dict(dataset=requested, start=start, end=end)
-    names = dataset or (catalog_datasets if start or end else ())
+    names = dataset or (state.get("catalog_datasets", []) if start or end else ())
     months = {name: set() for name in names}
     bounds = set()
     for row in inventory:
@@ -257,6 +256,17 @@ def _diagnose(inventory, dataset, start, end, issues, catalog_datasets=()):
             available.add(month)
     first = start or min(bounds, default=None)
     last = end or max(bounds, default=None)
+    if result["catalog_unreadable"]:
+        # Sem o próprio índice, só há evidência para o intervalo do acervo local.
+        if not bounds:
+            return result
+        first, last = max(first, min(bounds)), min(last, max(bounds))
+        if first > last:
+            return result
+    elif (not first or not last or first > last) and any(
+        (not start or m >= start) and (not end or m <= end) for m in unknown
+    ):
+        return result
     if not months and (start or end):
         months[None] = set()
     for name, present in sorted(months.items()):
@@ -265,8 +275,9 @@ def _diagnose(inventory, dataset, start, end, issues, catalog_datasets=()):
         else:
             ranges = []
             cursor = _ordinal(first)
-            observed = sorted(_ordinal(m) for m in present if first <= m <= last)
-            for month in [*observed, _ordinal(last) + 1]:
+            # Uma consulta inconclusiva interrompe a lacuna sem indicar observação.
+            excluded = sorted(_ordinal(m) for m in present | unknown if first <= m <= last)
+            for month in [*excluded, _ordinal(last) + 1]:
                 if cursor < month:
                     ranges.append((_label(cursor), _label(month - 1)))
                 cursor = month + 1
@@ -308,11 +319,15 @@ def _selected(row, dataset, start, end):
 
 def _plan(db, http, state, dataset, start, end, recheck_known):
     found = discover(http)
-    state["issues"] = found["issues"]
+    for field in ("issues", "inconclusive_months", "catalog_unreadable"):
+        state[field] = found[field]
+    unknown = set(found["inconclusive_months"])
+    readable = set(found["months"]) - unknown
     items = {f"{r['month']}_{r['dataset']}": r for r in found.pop("items")}
     if items and not dataset:
         state["catalog_datasets"] = sorted({r["dataset"] for r in items.values()})
     for key, old in state["rows"].items():
+        inconclusive = state["catalog_unreadable"] or old["month"] in unknown
         item = items.setdefault(
             key,
             dict(
@@ -320,8 +335,9 @@ def _plan(db, http, state, dataset, start, end, recheck_known):
                 month=old["month"],
                 themes=old["themes"],
                 url=None,
-                missing=old.get("missing", False),
-                reason="Ausente do catálogo atual",
+                missing=old.get("missing", False) or old["month"] in readable,
+                inconclusive=inconclusive,
+                reason="Consulta inconclusiva" if inconclusive else "Ausente do catálogo atual",
             ),
         )
         known = old.get("url") or old.get("active", {}).get("origin")
@@ -352,9 +368,7 @@ def _plan(db, http, state, dataset, start, end, recheck_known):
         unknown_sizes=sizes.count(None),
         known_bytes=sum(size or 0 for size in sizes),
         free_bytes=shutil.disk_usage(parent).free,
-    ) | _diagnose(
-        items.values(), dataset, start, end, found["issues"], state.get("catalog_datasets", [])
-    )
+    ) | _diagnose(state, items.values(), dataset, start, end)
 
 
 def _publish(path, db, item, digest, history, *, recovery=None):
@@ -561,25 +575,28 @@ def sync(
         for item in plan["items"]:
             key = f"{item['month']}_{item['dataset']}"
             row = state["rows"].setdefault(key, {})
-            row.update(
-                dataset=item["dataset"],
-                month=item["month"],
-                themes=item["themes"],
-                missing=item.get("missing", False),
-                listed=bool(item["url"] and not item.get("known")),
-                last_attempt=_now(),
-            )
+            # Preservar a última tentativa sem impedir a recuperação local da R04.
+            keep = item.get("inconclusive") and not item["url"]
+            if not keep:
+                row.update(
+                    dataset=item["dataset"],
+                    month=item["month"],
+                    themes=item["themes"],
+                    missing=item.get("missing", False),
+                    listed=bool(item["url"] and not item.get("known")),
+                    last_attempt=_now(),
+                )
             try:
                 history = _history(row, published.get(key, {}))
                 recovered = _recover(db, row, history)
                 output["recovered"] += int(recovered)
-                if not item["url"]:
+                if not item["url"] and not keep:
                     row.update(
                         status="missing_file" if row["missing"] else "unavailable",
                         reason=item["reason"],
                     )
                     output["pending"] += 1
-                else:
+                elif item["url"]:
                     row["url"] = item["url"]
                     original, changed = _collect(
                         db, http, item, row, folder / (key + ".part"), output, history
