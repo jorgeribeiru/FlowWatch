@@ -6,10 +6,77 @@ from test_full import CALL, manifest, package
 
 from flowwatch.catalog import RESOURCES, query_catalog
 from flowwatch.full import load_full
+from flowwatch.service import catalog
 
 NOVEMBER = {"start": "2026-11", "end": "2026-11"}
 PAYMENTS = "pcm_reports_payments"
 CONSENTS = "/payments/v5/consents"
+
+
+def test_daily_failures_separate_denominators_and_revisions(tmp_path):
+    db = tmp_path / "daily.duckdb"
+    server = "00000000-0000-4000-8000-000000000002"
+    client = "00000000-0000-4000-8000-000000000001"
+    call = CALL.replace("001,", client + ",").replace(",002,", f",{server},")
+    error = call.replace("success,,0", "error,server,2")
+    rows = [
+        call[:-1] + "6",
+        error,
+        error,
+        error.replace(client, "003").replace(server, "004"),
+        error.replace("/rota", "/outra"),
+        error.replace("pcm_reports_payments", "pcm_reports_security"),
+        error.replace("10-31", "10-30"),
+        call.replace("10-31", "10-29").replace("success,,0", "error,client,20"),
+        call.replace("10-31", "10-28")[:-1] + "3",
+    ]
+    filters = dict(server=server, base=PAYMENTS, endpoint="/rota")
+    for version in (1, 2):
+        manifest(tmp_path, package(tmp_path, rows, version=version))
+        [source] = load_full(tmp_path, db)
+        result = catalog(db, "daily-failures", filters)
+        assert load_full(tmp_path, db) == [source]
+        assert catalog(db, "daily-failures", filters) == result
+        good, zero, previous, current = result["rows"]
+        assert good["taxa_falhas"] == 0 and good["participacao_dia"] is None
+        assert zero["validas"] == 0 and zero["erros_cliente"] == 20
+        assert zero["taxa_falhas"] is zero["participacao_dia"] is None
+        assert previous["falhas_dia"] == 2 and previous["participacao_dia"] == 1
+        assert current["versao"] == version and current["sha256"] == source["sha256"]
+        assert current["falhas"] == 4 and current["validas"] == 10
+        assert current["taxa_falhas"] == 0.4 and current["clientes_com_falhas"] == 1
+        assert current["falhas_dia"] == 6 and current["participacao_dia"] == 4 / 6
+        assert current["falhas_mes"] == 8 and current["peso_dia_no_mes"] == 6 / 8
+        selected = catalog(db, "daily-failures", dict(filters, client=client))["rows"]
+        assert selected[-1]["falhas_dia"] == 4 and selected[-1]["falhas_mes"] == 6
+        rows.append(call.replace("10-31", "10-28")[:-1] + "1")
+
+    with duckdb.connect(db) as con:
+        con.sql("UPDATE revisoes_integrais SET dados_ate='2026-10-30' WHERE versao=2")
+        partial = query_catalog(con, "daily-failures", filters)[0]
+        assert partial["mes_fechado"] is False and partial["taxa_falhas"] == 0
+        assert partial["falhas_mes"] is partial["peso_dia_no_mes"] is None
+
+
+def test_daily_failures_empty_base_in_integral_is_in_scope(tmp_path):
+    db = tmp_path / "full.duckdb"
+    manifest(tmp_path, package(tmp_path, [CALL]))
+    load_full(tmp_path, db)
+    result = catalog(db, "daily-failures", {"base": "pcm_reports_security"})
+    assert not result["rows"] and result["periods"][0]["status"] == "no_records"
+
+
+def test_daily_failures_partial_scope_and_absence(local_case):
+    db, q = local_case
+    result = catalog(db, "daily-failures", dict(start="2026-09", end=q.after))
+    assert [r["status"] for r in result["periods"]] == ["missing_file", "observed", "observed"]
+    assert all(r["falhas_mes"] is r["participacao_dia"] is None for r in result["rows"])
+    for filters, status in [
+        ({"server": q.client}, "out_of_scope"),
+        ({"endpoint": "/z"}, "no_records"),
+    ]:
+        empty = catalog(db, "daily-failures", dict(NOVEMBER, **filters))
+        assert not empty["rows"] and empty["periods"][0]["status"] == status
 
 
 def test_network_follows_revision_and_never_distributes_unknown_calls(tmp_path):
@@ -177,6 +244,8 @@ def test_reconciliation_distinguishes_missing_zero_and_extra_calls(local_case):
         ("call-balance", {"endpoint": CONSENTS}),
         ("call-balance", {"flow": "pagamento"}),
         ("pair-servers", {"flow": "pagamento"}),
+        ("daily-failures", {"flow": "pagamento"}),
+        ("daily-failures", {"method": "POST"}),
         ("months", {"period": "2026-10"}),
         ("months", {"client": "a"}),
         ("coverage", {"start": "2026-13"}),

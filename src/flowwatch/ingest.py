@@ -10,6 +10,7 @@ import duckdb
 from .profiles import ensure_profile
 
 MANIFEST = "fontes/manifesto_originais.csv"
+DEMO_CALL_BASE = "pcm_reports_payments"
 KINDS = {"funil-de-conversao": "funil", "chamadas-entre-instituicoes": "chamadas"}
 
 
@@ -122,11 +123,11 @@ def _check_calls(con, month):
     if con.execute(
         """SELECT 1 FROM lote WHERE NOT regexp_full_match(data, '[0-9]{4}-[0-9]{2}-[0-9]{2}')
            OR left(data, 7) <> ? OR NOT regexp_full_match(chamadas, '[0-9]+')
-           OR base <> 'pcm_reports_payments'
+           OR base <> ?
            OR NOT ((desfecho='success' AND classe_de_erro IS NULL)
                 OR (desfecho='error' AND coalesce(classe_de_erro,'') IN ('client','server')))
            LIMIT 1""",
-        [month],
+        [month, DEMO_CALL_BASE],
     ).fetchone():
         raise ValueError("Período, contagem, base, desfecho ou classe inválida nas chamadas")
     pairs = con.execute("SELECT DISTINCT cliente_id, servidor_id FROM lote LIMIT 2").fetchall()

@@ -1,12 +1,15 @@
 """Aceite do perfil integral usando somente manifesto e ZIPs como entrada."""
 
 import csv
+import hashlib
 import json
 import os
 import shutil
 from collections import Counter
 from dataclasses import asdict
+from io import TextIOWrapper
 from pathlib import Path
+from zipfile import ZipFile
 
 import duckdb
 import httpx
@@ -169,6 +172,54 @@ def test_network_and_each_identified_role_reconcile_independently(full_db, full_
             5_846_912,
             6_329_980,
         ]
+
+
+def test_daily_failures_against_original_csv(full_db, full_kit):
+    route = "/payments/v5/consents"
+    path = full_kit / "originais/2026-11_chamadas-entre-instituicoes.zip"
+    with path.open("rb") as source:
+        digest = hashlib.file_digest(source, "sha256").hexdigest()
+    assert digest == "b756c88805c6816ccb919b2563e2ac5b9a9a0dacc6b486183c36a0819813db13"
+    valid, errors, days = Counter(), Counter(), Counter()
+    with (
+        ZipFile(path) as archive,
+        TextIOWrapper(archive.open(path.stem + ".csv"), encoding="utf-8-sig") as stream,
+    ):
+        reader = csv.reader(line for line in stream if not line.startswith("#"))
+        next(reader)
+        for day, base, _, _, server, _, endpoint, outcome, error, count in reader:
+            if (base, endpoint) != (PAYMENTS, route):
+                continue
+            valid[day, server] += 0 if error == "client" else int(count)
+            if outcome == "error" and error == "server":
+                errors[day, server] += int(count)
+                days[day] += int(count)
+
+    filters = dict(start="2026-11", end="2026-11", base=PAYMENTS, endpoint=route)
+    with duckdb.connect(full_db, read_only=True) as con:
+        rows = query_catalog(con, "daily-failures", filters)
+        assert len(rows) == len(valid)
+        for r in rows:
+            key = r["data"], r["servidor_id"]
+            assert r["validas"] == valid.pop(key) and r["falhas"] == errors[key]
+            assert r["falhas_dia"] == days[r["data"]] and r["falhas_mes"] == days.total()
+            assert r["sha256"] == digest and r["versao"] == 7 and r["mes_fechado"]
+        day = max(days, key=days.get)
+        peak = max((r for r in rows if r["data"] == day), key=lambda r: r["falhas"])
+        filtered = query_catalog(con, "daily-failures", dict(filters, server=peak["servidor_id"]))
+    assert filtered == [r for r in rows if r["servidor_id"] == peak["servidor_id"]]
+    assert (day, peak["servidor"], peak["clientes_com_falhas"]) == (
+        "2026-11-03",
+        "Banco do Brasil",
+        21,
+    )
+    assert [
+        (r["validas"], r["falhas"]) for r in filtered if "2026-11-02" <= r["data"] <= "2026-11-04"
+    ] == [(32_559, 150), (62_960, 16_060), (51_346, 445)]
+    assert (days[day], days.total()) == (16_796, 82_952)
+    assert peak["taxa_falhas"] == 16_060 / 62_960
+    assert peak["participacao_dia"] == 16_060 / 16_796
+    assert peak["peso_dia_no_mes"] == 16_796 / 82_952
 
 
 def test_directional_pairs_routes_and_partial_subset(full_db):
@@ -398,6 +449,10 @@ async def test_full_cli_and_api(full_db, tmp_path, capsys):
             ("call-balance", {}),
             ("pair-clients", dict(base=PAYMENTS, client=BTG)),
             ("pair-servers", dict(base=PAYMENTS, server=NU)),
+            (
+                "daily-failures",
+                dict(base=PAYMENTS, endpoint="/payments/v5/consents", start="2026-11"),
+            ),
             ("reconciliation", dict(start="2026-11", end="2026-11")),
         ]:
             flags = [s for k, v in params.items() for s in ("--" + k, v)]

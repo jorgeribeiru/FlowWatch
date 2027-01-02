@@ -97,11 +97,24 @@ uv run flowwatch catalog pair-clients --profile integral --client $btg --base pc
 uv run flowwatch catalog pair-servers --profile integral --server $itau --base pcm_reports_payments
 uv run flowwatch catalog stages --profile integral --flow vinculo-de-conta
 uv run flowwatch catalog volumes --profile integral --base pcm_reports_payments --endpoint /payments/v5/consents --start 2026-11
+uv run flowwatch catalog daily-failures --profile integral --base pcm_reports_payments --endpoint /payments/v5/consents --start 2026-11 --end 2026-11
 uv run flowwatch catalog reconciliation --profile integral --start 2026-11 --end 2026-11 --client $btg --server $itau
 uv run flowwatch investigate --profile integral --client $btg --server $itau --before 2026-10 --after 2026-11 --cutoff 500
 ```
 
 As consultas de etapas aceitam fluxo. As de chamadas aceitam base e rota exata. A descoberta por instituição mantém o papel de cada ID. A taxa especializada está disponível apenas para pagamentos com redirecionamento. Veja o [contrato de consulta](docs/contrato.md) e os [resultados do Bloco A](docs/progresso.md).
+
+### Localizar um pico de erros de servidor
+
+Com o kit integral carregado, a consulta abaixo encontra o dia com mais falhas na rota em novembro e o servidor com mais falhas nesse dia. Os três quocientes usam bases diferentes. Consulte a [investigação de 03/11 e a cobertura de resiliência](docs/resiliencia.md) antes de interpretar os números.
+
+```powershell
+$recorte = @('--profile', 'integral', '--start', '2026-11', '--end', '2026-11', '--base', 'pcm_reports_payments', '--endpoint', '/payments/v5/consents')
+$serie = uv run --locked flowwatch catalog daily-failures @recorte | ConvertFrom-Json
+$serie.rows | Where-Object { $_.falhas_dia -gt 0 } |
+    Sort-Object @{Expression='falhas_dia';Descending=$true}, data, @{Expression='falhas';Descending=$true}, servidor_id |
+    Select-Object -First 1 data, servidor, validas, falhas, falhas_dia, falhas_mes, taxa_falhas, participacao_dia, peso_dia_no_mes
+```
 
 ## Como interpretar
 
@@ -145,6 +158,7 @@ Invoke-RestMethod "$base/health"
 Invoke-RestMethod "$base/coverage"
 Invoke-RestMethod "$base/coverage?dataset=chamadas-de-apis&dataset=consentimentos&start=2026-10&end=2026-11"
 Invoke-RestMethod "$base/catalog/call-balance?base=pcm_reports_payments"
+Invoke-RestMethod "$base/catalog/daily-failures?start=2026-11&end=2026-11&base=pcm_reports_payments&endpoint=/payments/v5/consents"
 Invoke-RestMethod "$base/coverage?dataset=funil-de-conversao&start=2026-10"
 Invoke-RestMethod "$base/catalog/coverage"
 Invoke-RestMethod "$base/catalog/reconciliation?start=2026-11&end=2026-11"

@@ -77,6 +77,28 @@ Nas linhas das fontes institucionais, `methodology` informa dimensões conceitua
 
 O catálogo acrescenta `pair-clients`, `pair-servers` e `call-balance`. Cada linha identifica arquivo, escopo, revisão, hash e data de cobertura. A referência da rede vem da seção mensal do LEIA-ME de chamadas por par. O carregador registra as referências por mês, versão, hash e base na tabela `referencias_rede`. Só as edições ativas participam das consultas. Bancos integrais anteriores recebem as referências ao repetir `load --profile integral` com o manifesto confiável.
 
+## F02.13 · Falhas diárias e resiliência
+
+`catalog daily-failures` e `GET /catalog/daily-failures` usam os filtros opcionais `start`, `end`, `base`, `endpoint`, `client` e `server`. O intervalo contém meses civis inclusivos. A chave de cada linha é data, base, rota exata e ID do servidor. A consulta lê somente as chamadas ativas com par identificado. `clientes_observados` e `clientes_com_falhas` contam IDs de instituições no papel de cliente, a segunda contagem exigindo uma falha positiva. Ambas são distintas dentro do grupo.
+
+| Campo | Numerador | Denominador |
+| --- | --- | --- |
+| `taxa_falhas` | `falhas` do servidor no dia | `validas` do mesmo servidor e dia |
+| `participacao_dia` | `falhas` do servidor no dia | `falhas_dia` de todos os servidores |
+| `peso_dia_no_mes` | `falhas_dia` da rota | `falhas_mes` da rota |
+
+Os quocientes são frações, nulas quando falta base positiva. Válidas somam sucessos e erros da classe servidor. Os erros da classe cliente ficam em `erros_cliente`. O filtro de cliente delimita toda a população. O filtro de servidor seleciona linhas depois do cálculo das participações. Cada base e rota tem totais próprios. Os totais diários e mensais se repetem nas linhas de servidor e não devem ser somados.
+
+Uma edição integral incompleta permite as comparações diárias observadas. O total mensal e o peso do dia ficam nulos até o fechamento declarado. O perfil parcial conserva a taxa do par e omite ambos os totais da rota e as duas participações. `mes_fechado` depende de `dados_ate` e fica nulo sem essa data. Arquivo, hash, versão, origem quando disponível e cobertura acompanham a linha.
+
+A CLI e a API acrescentam `periods` à resposta desse recurso. Para cada mês no intervalo, `status` distingue `missing_file`, `out_of_scope`, `no_records` e `observed`, separadamente de `closed`. Um limite omitido considera o extremo conhecido das fontes de chamadas e o outro limite informado. Sem fonte nem limites, a lista fica vazia. As linhas diárias não preenchem datas ausentes.
+
+**R10.** A falta de arquivo tem precedência. Com fonte demonstrativa, somente a base de pagamentos e o par declarado pertencem ao recorte. Um filtro explícito de outra base, cliente ou servidor retorna `out_of_scope`. O texto da rota não determina a base. Se o filtro estiver dentro do escopo e não houver linhas, o mês retorna `no_records`. Isso inclui uma base sem observações na fonte integral.
+
+**R11.** Na sincronização com escrita, antes de verificar versões ou reutilizar uma resposta 304, o coletor reconcilia metadados incompletos dos ZIPs preservados das duas famílias, inclusive edições inativas. Confere SHA-256, limites do arquivo, CRC e LEIA-ME. A lista `unreported` registra os campos sem valor reconhecível nessa leitura. Ela evita reabrir um arquivo a cada sincronização apenas porque faltam campos. A data de coleta e a origem são mantidas separadas da apuração e da geração. A prévia e a cobertura não migram o inventário. Veja a [recuperação do histórico](coleta.md#histórico-anterior-à-r11).
+
+**R12.** Na cobertura de coleta das oito fontes, `methodology` descreve a janela esperada, o nível da medida, a unidade, a agregação e o limite de comparação com pares. As notas mensais distinguem servidor, nível e entidade, ou instituição. Os níveis de tempo de resposta aparecem em `levels`. Os mesmos metadados são fornecidos com o ZIP pendente. `next_step` orienta a retomada. A [modelagem de resiliência](resiliencia.md) registra a distinção entre metodologia e observações validadas.
+
 ## Ingestão e versões do perfil demo
 
 `flowwatch.ingest.load(data_dir, db)` recebe dois caminhos, o diretório de entrada e o arquivo DuckDB. Retorna a lista ordenada de metadados ativos, também acessível com `flowwatch.ingest.sources(con)`. As chaves são `kind`, `mes`, `versao`, `arquivo`, `sha256`, `bytes`, `linhas`, `cobertura`, `cliente_id` e `servidor_id`. Os dois IDs delimitam o recorte de chamadas. O funil integral deixa esses campos nulos no catálogo.
