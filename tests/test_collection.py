@@ -4,6 +4,7 @@ import json
 import os
 import shutil
 from pathlib import Path
+from types import SimpleNamespace
 from urllib.parse import urlsplit
 
 import duckdb
@@ -90,11 +91,13 @@ def test_transient_inventory_lock_and_permanent_failure(tmp_path, monkeypatch):
         return replace(source, target)
 
     monkeypatch.setattr(Path, "replace", blocked)
-    monkeypatch.setattr("flowwatch.collection.time.sleep", lambda _: None)
+    delays = []
+    monkeypatch.setattr("flowwatch.collection.time.sleep", delays.append)
     _save(path, {"revision": 2})
     with pytest.raises(PermissionError):
         _save(path, {"revision": 3})
     assert attempts == [path] * 7
+    assert delays == [0.05, 0.15, 0.05, 0.15, 0.3]
     assert json.loads(path.read_text(encoding="utf-8")) == {"revision": 2}
 
 
@@ -108,6 +111,20 @@ def test_locks_scope_and_disk_guard(tmp_path, monkeypatch):
     monkeypatch.setattr("flowwatch.collection.RESERVE", 10**20)
     assert "Espaço insuficiente" in sync(db, http=site)["rows"][0]["reason"]
     assert not site.requests
+
+
+def test_conversion_rechecks_reserve_after_unknown_size_download(tmp_path, monkeypatch):
+    db = tmp_path / "db"
+    site = Portal(tmp_path)
+    monkeypatch.setattr(site, "probe", lambda url: {"size": None})
+    monkeypatch.setattr("flowwatch.collection.RESERVE", 10**12)
+    monkeypatch.setattr(shutil, "disk_usage", lambda path: SimpleNamespace(free=10**12))
+
+    result = sync(db, http=site)
+
+    assert result["downloaded_bytes"] == len(site.files[CALLS][0])
+    assert result["failed"] == 1 and not db.exists()
+    assert "Espaço insuficiente para converter" in result["rows"][0]["reason"]
 
 
 @pytest.mark.real

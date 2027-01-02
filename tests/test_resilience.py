@@ -10,6 +10,7 @@ import pytest
 from support.archives import CALL, CALLS, package, synthetic
 from support.portal import Portal
 
+from flowwatch import collection
 from flowwatch.api import create_app
 from flowwatch.cli import main
 from flowwatch.collection import coverage, sync
@@ -99,6 +100,25 @@ def test_unreadable_legacy_history_stops_only_affected_dataset(tmp_path, damage)
     bad, good = result["rows"]
     assert first["original"]["sha256"] in bad["reason"]
     assert len(bad["editions"]) == 2 and good["version"] == 1
+
+
+def test_metadata_reader_used_for_new_and_legacy_editions(tmp_path, monkeypatch):
+    db = tmp_path / "legacy.duckdb"
+    site = Portal(tmp_path)
+    site.files = {DAILY[0]: synthetic(1)}
+    inspect = collection._archive_metadata
+    reads = []
+
+    def record(path, item):
+        reads.append(item["dataset"])
+        return inspect(path, item)
+
+    monkeypatch.setattr(collection, "_archive_metadata", record)
+    assert sync(db, http=site)["changed"] == 1
+    assert reads == [DAILY[0]]
+    legacy_inventory(db)
+    assert sync(db, http=site)["unchanged"] == 1
+    assert reads == [DAILY[0], DAILY[0]]
 
 
 def test_confirmed_absences_not_invented_or_reparsed(tmp_path, monkeypatch):
