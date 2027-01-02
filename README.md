@@ -2,9 +2,23 @@
 
 Investigue a conversão de consentimentos de pagamentos com redirecionamento. Compare dois meses, identifique quais detentores mais contribuíram para a variação e confira as evidências no mesmo relatório. Estudo independente com [dados públicos do Open Finance Brasil](https://dados.openfinancebrasil.org.br/portal-de-dados/arquivos) preservados em 26/12/2026.
 
+## Organização local
+
+Use Python 3.12 e [uv](https://docs.astral.sh/uv/). Execute os comandos na raiz do clone. Os testes rápidos e a instalação funcionam sem os kits. Para reproduzir os dados preservados, mantenha as pastas extraídas ao lado do clone.
+
+| Caminho relativo ao clone | Conteúdo e uso |
+| --- | --- |
+| `../FlowWatch_Kit_Sprint_01/` | Perfil parcial com `entrada/`, `fontes/`, `referencia/` e `SHA256SUMS.txt` |
+| `../FlowWatch_Kit_Sprint_02/` | Perfil integral com `manifesto.csv`, `originais/`, dicionários e controles de validação |
+| `../FlowWatch_Apoio/` | Material privado opcional de revisão e recuperação. A aplicação e a suíte permanente não dependem dessa pasta |
+| `.local/` | Bancos, originais coletados, históricos, logs e pareceres locais |
+| `.venv/` | Ambiente criado por `uv sync --locked` e usado pelo script do Windows |
+
+Antes da primeira carga, confira os hashes de cada kit. Preserve os ZIPs de distribuição fora do clone. Para recuperar um banco, mantenha a pasta `.files` correspondente e siga o [guia de restauração](docs/coleta.md#restauração-e-lacunas).
+
 ## Coleta automática local
 
-Use Python 3.12 e [uv](https://docs.astral.sh/uv/). Na raiz do clone, consulte o [catálogo oficial](https://dados.openfinancebrasil.org.br/portal-de-dados/arquivos) e veja a estimativa de armazenamento antes de sincronizar.
+Consulte o [catálogo oficial](https://dados.openfinancebrasil.org.br/portal-de-dados/arquivos) e veja a estimativa de armazenamento antes de sincronizar.
 
 ```powershell
 uv sync --locked
@@ -49,7 +63,7 @@ Confira `inconclusive_months` e `issues` antes de interpretar `gaps`. Se o porta
 
 ## Instalação e demonstração integral
 
-Use [uv](https://docs.astral.sh/uv/) e Python 3.12. O uv instala o interpretador e as dependências se necessário. Depois da instalação, as análises são locais, sem credenciais ou acesso ao portal.
+O uv instala o interpretador e as dependências se necessário. Depois da instalação, as análises são locais, sem credenciais ou acesso ao portal.
 
 Na raiz do clone, instale o ambiente e indique a pasta que contém `manifesto.csv` e `originais/` do kit 02. Esses são os únicos insumos da carga integral. O perfil `integral` inclui todos os fluxos e bases dos quatro ZIPs de outubro e novembro de 2026. A data informada abaixo é a da coleta documentada para este kit.
 
@@ -114,7 +128,7 @@ uv run flowwatch catalog reconciliation --profile integral --start 2026-11 --end
 uv run flowwatch investigate --profile integral --client $btg --server $itau --before 2026-10 --after 2026-11 --cutoff 500
 ```
 
-As consultas de etapas aceitam fluxo. As de chamadas aceitam base e rota exata. A descoberta por instituição mantém o papel de cada ID. A taxa especializada está disponível apenas para pagamentos com redirecionamento. Veja o [contrato de consulta](docs/contrato.md) e os [resultados do Bloco A](docs/progresso.md).
+As consultas de etapas aceitam fluxo. As de chamadas aceitam base e rota exata. A descoberta por instituição mantém o papel de cada ID. A taxa de conversão especializada está disponível apenas para pagamentos com redirecionamento. A taxa de falhas diárias usa as chamadas válidas de cada rota. Veja o [contrato de consulta](docs/contrato.md) e o [progresso da sprint](docs/progresso.md).
 
 ### Localizar um pico de erros de servidor
 
