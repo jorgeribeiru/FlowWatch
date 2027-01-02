@@ -7,7 +7,6 @@ import shutil
 import tempfile
 import zipfile
 import zlib
-from calendar import monthrange
 from datetime import UTC, date, datetime
 from pathlib import Path
 from urllib.parse import urlsplit
@@ -15,7 +14,6 @@ from urllib.parse import urlsplit
 import duckdb
 
 from .. import reporting, resilience
-from ..analysis import _calendar
 from ..full import (
     _hash,
     check_archive_limits,
@@ -23,12 +21,13 @@ from ..full import (
     load_full,
 )
 from ..ingest import KINDS
-from ..portal import MONTH, SLUG, discover
+from ..portal import MONTH
 from ..transfer import Http
+from .diagnostics import INSTITUTIONAL, _validate, coverage
 from .inventory import _load, _lock, _save, _store
 from .inventory import time as time
+from .planning import _plan
 
-INSTITUTIONAL = {"chamadas-de-apis", "consentimentos"}
 VERSIONED = INSTITUTIONAL | resilience.RESILIENCE | reporting.REPORTING.keys()
 RESERVE = 512 * 1024**2
 FAILURES = (
@@ -44,253 +43,6 @@ FAILURES = (
 
 def _now():
     return datetime.now(UTC).isoformat(timespec="seconds")
-
-
-def _methodology(dataset, month, until):
-    """Calendário da metodologia pública, independente da existência de medições."""
-    if dataset == "consentimentos":
-        _, _, start, last = _calendar(month)
-        return dict(
-            grain=["day", "institution", "role"],
-            aggregation="snapshot",
-            window_start=start.isoformat(),
-            window_end=last.isoformat(),
-            partial=until < last.isoformat() if until else None,
-        )
-    _, last, _, _ = _calendar(month)
-    return dict(
-        grain=["day", "base", "institution", "role", "endpoint", "method", "http_status"],
-        aggregation="sum_single_role",
-        window_start=month + "-01",
-        window_end=last.isoformat(),
-        partial=until < last.isoformat() if until else None,
-    )
-
-
-def _inconclusive(state, month):
-    return month in state.get("inconclusive_months", ()) or (
-        state.get("catalog_unreadable", False) and month not in state.get("confirmed_months", ())
-    )
-
-
-def coverage(db: Path, *, dataset=None, start=None, end=None):
-    """Fotografia da coleta e edição analítica efetivamente selecionada no DuckDB."""
-    dataset = _validate(dataset, start, end)
-    state = _load(db)
-    result = []
-    for _, row in sorted(state["rows"].items()):
-        if not _selected(row, dataset, start, end):
-            continue
-        active = row.get("active") if db.is_file() else None
-        edition = active or row.get("original") or {}
-        until = edition.get("dados_ate")
-        if row["dataset"] in INSTITUTIONAL:
-            row["methodology"] = _methodology(row["dataset"], row["month"], until)
-        metrics = []
-        if active:
-            if row["dataset"] == "funil-de-conversao":
-                metrics = ["stages"]
-                if active["payment"] and _closed(until):
-                    metrics.append("payment_conversion")
-            else:
-                metrics = ["volumes"]
-                if active["payment"]:
-                    metrics.append("payment_calls")
-        preserved = bool(edition) and (_store(db) / edition["path"]).is_file()
-        for original in row.get("editions", {}).values():
-            original["preserved"] = (_store(db) / original["path"]).is_file()
-        if row["status"] == "preserved" and not preserved:
-            row.update(status="failed", reason="Original local ausente")
-        name = row["dataset"]
-        if name in resilience.RESILIENCE or name in reporting.REPORTING:
-            family = reporting if name in reporting.REPORTING else resilience
-            row["methodology"] = family.methodology(name, row["month"], until)
-            row["next_step"] = resilience.next_step(row, _inconclusive(state, row["month"]))
-            if name in reporting.REPORTING:
-                row["next_step"] += " " + reporting.REPORTING[name]
-        result.append(
-            {
-                **row,
-                "scope": "integral",
-                "validated": bool(active),
-                "preserved": preserved,
-                "version": edition.get("version"),
-                "dados_ate": until,
-                "last_success": row.get("last_success") or edition.get("collected"),
-                "last_attempt": row.get("last_attempt"),
-                "indicators": metrics,
-            }
-        )
-    return dict(
-        profile="integral",
-        checked_at=state.get("checked_at"),
-        rows=result,
-        **_diagnose(state, state["rows"].values(), dataset, start, end),
-    )
-
-
-def _ordinal(month):
-    return int(month[:4]) * 12 + int(month[5:]) - 1
-
-
-def _label(n):
-    return f"{n // 12:04d}-{n % 12 + 1:02d}"
-
-
-def _diagnose(state, inventory, dataset, start, end):
-    """Comparar cada conjunto com a mesma janela sem fabricar linhas de dados."""
-    unknown = set(state.get("inconclusive_months", []))
-    result = dict(
-        issues=list(state["issues"]),
-        gaps=[],
-        confirmed_months=state.get("confirmed_months", []),
-        inconclusive_months=sorted(unknown),
-        catalog_unreadable=state.get("catalog_unreadable", False),
-    )
-    if start or end:
-        requested = dataset[0] if len(dataset) == 1 else list(dataset) or None
-        result["requested"] = dict(dataset=requested, start=start, end=end)
-    names = dataset or (state.get("catalog_datasets", []) if start or end else ())
-    months = {name: set() for name in names}
-    missing = {}
-    bounds = set()
-    for row in inventory:
-        month = row["month"]
-        if dataset and row["dataset"] not in dataset:
-            continue
-        bounds.add(month)
-        available = months.setdefault(row["dataset"], set())
-        if not row.get("missing") or row.get("active") or row.get("original"):
-            available.add(month)
-        elif month not in unknown:
-            missing.setdefault(row["dataset"], set()).add(month)
-    first = start or min(bounds, default=None)
-    last = end or max(bounds, default=None)
-    if result["catalog_unreadable"]:
-        # Sem o próprio índice, só há evidência para o intervalo do acervo local.
-        if not bounds:
-            return result
-        first, last = max(first, min(bounds)), min(last, max(bounds))
-        if first > last:
-            return result
-    elif (not first or not last or first > last) and any(
-        (not start or m >= start) and (not end or m <= end) for m in unknown
-    ):
-        return result
-    if not months and (start or end):
-        months[None] = set()
-    for name, present in sorted(months.items()):
-        if result["catalog_unreadable"] and result["confirmed_months"]:
-            # Não estender o acervo até uma página histórica isolada. Ausências
-            # identificadas nas páginas lidas continuam registradas por conjunto.
-            ranges = []
-            for month in sorted(missing.get(name, ())):
-                if first <= month <= last:
-                    if ranges and _ordinal(ranges[-1][1]) + 1 == _ordinal(month):
-                        ranges[-1] = (ranges[-1][0], month)
-                    else:
-                        ranges.append((month, month))
-        elif not first or not last or first > last:
-            ranges = [(start, end)]
-        else:
-            ranges = []
-            cursor = _ordinal(first)
-            # Uma consulta inconclusiva interrompe a lacuna sem indicar observação.
-            excluded = sorted(_ordinal(m) for m in present | unknown if first <= m <= last)
-            for month in [*excluded, _ordinal(last) + 1]:
-                if cursor < month:
-                    ranges.append((_label(cursor), _label(month - 1)))
-                cursor = month + 1
-        for left, right in ranges:
-            result["gaps"].append(dict(dataset=name, start=left, end=right, status="missing_file"))
-            result["issues"].append(
-                f"Sem registro no inventário para {name or 'todos os conjuntos'} "
-                f"de {left or 'início'} a {right or 'fim'}."
-            )
-    return result
-
-
-def _closed(until):
-    if not until:
-        return False
-    day = date.fromisoformat(until)
-    return day.day == monthrange(day.year, day.month)[1]
-
-
-def _validate(dataset, start, end):
-    names = (dataset,) if isinstance(dataset, str) else dataset or ()
-    if any(not isinstance(name, str) or not re.fullmatch(SLUG, name) for name in names):
-        raise ValueError("Identificador de conjunto inválido.")
-    for month in (start, end):
-        if month is not None and not re.fullmatch(MONTH, month):
-            raise ValueError("Use competências AAAA-MM.")
-    if start and end and start > end:
-        raise ValueError("Período invertido.")
-    return tuple(dict.fromkeys(names))
-
-
-def _selected(row, dataset, start, end):
-    return (
-        (not dataset or row["dataset"] in dataset)
-        and (not start or row["month"] >= start)
-        and (not end or row["month"] <= end)
-    )
-
-
-def _plan(db, http, state, dataset, start, end, recheck_known, check_months):
-    found = discover(http, check_months=check_months)
-    for field in ("issues", "confirmed_months", "inconclusive_months", "catalog_unreadable"):
-        state[field] = found[field]
-    readable = set(found["confirmed_months"])
-    items = {f"{r['month']}_{r['dataset']}": r for r in found.pop("items")}
-    if items and not dataset:
-        names = {r["dataset"] for r in items.values()}
-        if state["catalog_unreadable"]:
-            names.update(state.get("catalog_datasets", []))
-        state["catalog_datasets"] = sorted(names)
-    for key, old in state["rows"].items():
-        inconclusive = _inconclusive(state, old["month"])
-        item = items.setdefault(
-            key,
-            dict(
-                dataset=old["dataset"],
-                month=old["month"],
-                themes=old["themes"],
-                url=None,
-                missing=old.get("missing", False) or old["month"] in readable,
-                inconclusive=inconclusive,
-                reason="Consulta inconclusiva" if inconclusive else "Ausente do catálogo atual",
-            ),
-        )
-        known = old.get("url") or old.get("active", {}).get("origin")
-        if old.get("active") or old.get("original"):
-            item.pop("missing", None)
-        if not item["url"] and recheck_known and known:
-            item.update(url=known, known=True)
-    sizes = []
-    scope = []
-    for _, item in sorted(items.items()):
-        if not _selected(item, dataset, start, end):
-            continue
-        scope.append(item)
-        if item["url"]:
-            try:
-                item["probe"] = http.probe(item["url"])
-            except (ValueError, OSError) as exc:
-                # Nem todo servidor admite HEAD. A tentativa GET continua independente.
-                item["probe_error"] = str(exc)
-            sizes.append(item.get("probe", {}).get("size"))
-    parent = db.resolve().parent
-    while not parent.exists():
-        parent = parent.parent
-    return dict(
-        **found,
-        items=scope,
-        files=len(sizes),
-        unknown_sizes=sizes.count(None),
-        known_bytes=sum(size or 0 for size in sizes),
-        free_bytes=shutil.disk_usage(parent).free,
-    ) | _diagnose(state, items.values(), dataset, start, end)
 
 
 def _publish(path, db, item, digest, history, *, recovery=None):

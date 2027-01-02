@@ -1,4 +1,4 @@
-"""Estado da coleta, bloqueio por banco e reconcilia??o com o cat?logo publicado."""
+"""Estado da coleta, bloqueio por banco e reconciliação com o catálogo publicado."""
 
 import json
 import os
