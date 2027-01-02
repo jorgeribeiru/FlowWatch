@@ -48,6 +48,14 @@ Para testar em outro banco passe o mesmo `--db` à prévia, à sincronização e
 
 Se o portal voltar a oferecer uma versão intermediária, confira o hash em `editions` e a data em `collected`. A tentativa atualiza `last_attempt` e, em caso de sucesso, `last_success`. Um ZIP divergente fica em quarentena e uma próxima versão legítima pode ser recebida normalmente. Se a mensagem indicar conflito no próprio histórico, preserve o inventário e ambas as cópias. Compare com o manifesto ou um backup confiável em ambiente separado antes de restaurar a coleção.
 
+### Histórico anterior à R11
+
+Alguns inventários antigos não registraram versões e datas que constavam do LEIA-ME com dois pontos após o rótulo. A primeira sincronização do conjunto e da competência faz a conferência dos originais que precisam dessa leitura, mesmo sem link novo. Uma edição sem versão reconhecível continua sem versão. A coleta não preenche uma data histórica com o dia da atualização.
+
+- Se o material local estiver íntegro e o servidor enviar bytes diferentes para uma versão conhecida, confira `rejected_sha256` e o motivo em `coleta/quarentena`. A próxima versão legítima pode ser recebida normalmente.
+- Diante de arquivo ausente, hash divergente, falha de leitura ou conflito entre duas edições já preservadas, a coleta daquela competência do conjunto falha antes de receber outra edição. Os demais itens continuam. Preserve o banco e a pasta de arquivos. Em cópia separada, confira os hashes de `editions` e restaure a cópia correspondente a partir de backup confiável. Se houver dois hashes da mesma versão, confirme a procedência de ambos antes de escolher o inventário íntegro.
+- Rode `sync` com o conjunto e o mês delimitados. Confira `original`, `editions`, `collected` e `reason` em `coverage`. A recuperação de metadados não habilita indicadores de serviço.
+
 ### Competência incompatível em acervo anterior à R08
 
 1. Suspenda as escritas nesse acervo e preserve uma cópia do banco, se existir, e de toda a pasta `<banco>.files`. A atualização não remove edições antigas. A verificação `verify` cobre as partições analíticas ativas e não certifica ZIPs apenas preservados.

@@ -20,18 +20,18 @@ Em 03/11, as 62.960 válidas com esse servidor incluem 46.900 sucessos. Os 1.803
 
 ## Fontes de serviço e lacunas
 
-Em 01/01/2027, às 23h45min11s de Brasília, a sincronização do [catálogo oficial](https://dados.openfinancebrasil.org.br/portal-de-dados/arquivos) encontrou janeiro em curso. A tabela registra a última tentativa em UTC para cada conjunto. Os oito têm estado `unavailable` em janeiro, sem ZIP publicado. Nenhum deles tem edição local de novembro. O formulário consultado para novembro devolveu janeiro, portanto não há confirmação de que as edições históricas tenham sido retiradas.
+Em 02/01/2027, às 00h11min57s de Brasília, a sincronização do [catálogo oficial](https://dados.openfinancebrasil.org.br/portal-de-dados/arquivos) encontrou janeiro em curso. A tabela registra a última tentativa em UTC para cada conjunto. Os oito têm estado `unavailable` em janeiro, sem ZIP publicado. Nenhum deles tem edição local de novembro. O formulário consultado em 01/01 para novembro devolveu janeiro, portanto não há confirmação de que as edições históricas tenham sido retiradas.
 
 | Conjunto | Última tentativa UTC | Próxima conferência após a publicação do ZIP |
 | --- | --- | --- |
-| `disponibilidade-diaria` | 02/01/2027 02:45:11 | Servidor, método, rota, janela e unidade percentual |
-| `disponibilidade-nota-do-mes` | 02/01/2027 02:45:11 | Identidade da instituição e competência civil |
-| `disponibilidade-nota-de-90-dias` | 02/01/2027 02:45:11 | Instituição e extremos dos 90 dias corridos |
-| `tempo-de-resposta-diario` | 02/01/2027 02:45:11 | Unidades do p95 e SLA, peso por volume e método |
-| `tempo-de-resposta-nota` | 02/01/2027 02:45:11 | Nota de desempenho da instituição e período |
-| `sobrecarga-diaria` | 02/01/2027 02:45:11 | Contagens de 529 e válidas na mesma população |
-| `sobrecarga-nota` | 02/01/2027 02:45:11 | Nota institucional e regra de conformidade diária |
-| `nota-de-resiliencia` | 02/01/2027 02:45:11 | Entidade, nota oficial e critérios efetivamente publicados |
+| `disponibilidade-diaria` | 02/01/2027 03:11:57 | Servidor, método, rota, janela e unidade percentual |
+| `disponibilidade-nota-do-mes` | 02/01/2027 03:11:57 | Identidade do servidor e competência civil |
+| `disponibilidade-nota-de-90-dias` | 02/01/2027 03:11:57 | Servidor e extremos dos 90 dias corridos |
+| `tempo-de-resposta-diario` | 02/01/2027 03:11:57 | Unidades do p95 e SLA, peso por volume e método |
+| `tempo-de-resposta-nota` | 02/01/2027 03:11:57 | Nível de apuração, entidade correspondente e período |
+| `sobrecarga-diaria` | 02/01/2027 03:11:57 | Contagens de 529 e válidas na mesma população |
+| `sobrecarga-nota` | 02/01/2027 03:11:57 | Servidor e regra de conformidade diária |
+| `nota-de-resiliencia` | 02/01/2027 03:11:57 | Instituição, nota oficial e critérios efetivamente publicados |
 
 Os dois conjuntos institucionais da [primeira família](chamadas-consentimentos.md) também ficaram sem ZIP na mesma tentativa. A descoberta continua dinâmica. A lista desta página delimita a investigação.
 
@@ -43,23 +43,31 @@ As dimensões abaixo descrevem o nível analítico esperado. A seção 4 do LEIA
 
 Na série diária, conferir data, ID do servidor, rota e método. A medida em percentual considera os minutos do dia que atingiram ao menos 95% de sucesso. A visão agrega as disponibilidades de endpoint e dia por média. Os totais diários por par não contêm essa distribuição por minuto.
 
-As duas notas oficiais variam de 0 a 10, por instituição e competência. A nota do mês usa o mês civil. A nota longa cobre 90 dias corridos, incluindo o último dia do mês. Em novembro de 2026, a janela esperada vai de 02/09 a 30/11. Preservar a precisão original de cada nota. Nunca somar notas ou atribuí-las às rotas.
+As duas notas oficiais variam de 0 a 10, por servidor e competência. A nota do mês usa o mês civil. A nota longa cobre 90 dias corridos, incluindo o último dia do mês. Em novembro de 2026, a janela esperada vai de 02/09 a 30/11. Preservar a precisão original de cada nota. Nunca somar notas ou atribuí-las às rotas.
 
 ### [Tempo de resposta](https://dados.openfinancebrasil.org.br/portal-de-dados/resiliencia-de-apis/tempo-de-resposta-das-apis)
 
-Preservar o p95 diário e o SLA em milissegundos por servidor, rota e método, além do peso de chamadas da mesma observação. O portal indica 4.000 ms para endpoints sem SLA próprio. A falta do campo em uma edição desconhecida não autoriza aplicar esse padrão. A medida mensal relativa é a média de p95/SLA ponderada pelo volume de cada endpoint e dia. Exige SLA positivo, pesos conhecidos e soma de pesos positiva. Não há cálculo de p95 mensal pela média dos percentis. A nota oficial de desempenho pertence à instituição no mês, na escala de 0 a 10.
+Preservar o p95 diário e o SLA em milissegundos por servidor, rota e método, além do peso de chamadas da mesma observação. O portal indica 4.000 ms para endpoints sem SLA próprio. A falta do campo em uma edição desconhecida não autoriza aplicar esse padrão. A medida mensal relativa é a média de p95/SLA ponderada pelo volume de cada endpoint e dia. Exige SLA positivo, pesos conhecidos e soma de pesos positiva. Não há cálculo de p95 mensal pela média dos percentis. A nota oficial de desempenho varia de 0 a 10. Cada mês distingue o nível de apuração e a entidade correspondente. Uma nota de conglomerado ou cadeira pode abranger várias instituições. Não a propagar a cada integrante.
 
 ### [Sobrecarga](https://dados.openfinancebrasil.org.br/portal-de-dados/resiliencia-de-apis/sobrecarga-de-apis)
 
-Conferir dia, servidor e abertura por rota e método na edição. A medida percentual usa respostas HTTP 529 sobre chamadas válidas. A população do portal inclui 2xx, 5xx, 408 e 422, com uma contagem por chamada conforme a regra de reporte. Para o mês civil, dividir as somas de contagens compatíveis, sem misturar a população de pares com a institucional. Base zero ou desconhecida deixa a taxa indefinida. A nota oficial é institucional, de 0 a 10 por mês. A avaliação de conformidade usa limites diários de 0,5% em pelo menos 90% dos dias do calendário e de 5% em qualquer dia. Lacunas impedem concluir a conformidade apenas pelos dias observados.
+Conferir dia, servidor e abertura por rota e método na edição. A medida percentual usa respostas HTTP 529 sobre chamadas válidas. A população do portal inclui 2xx, 5xx, 408 e 422, com uma contagem por chamada conforme a regra de reporte. Para o mês civil, dividir as somas de contagens compatíveis, sem misturar a população de pares com a institucional. Base zero ou desconhecida deixa a taxa indefinida. A nota oficial varia de 0 a 10 por servidor e mês. A avaliação de conformidade usa limites diários de 0,5% em pelo menos 90% dos dias do calendário e de 5% em qualquer dia. Lacunas impedem concluir a conformidade apenas pelos dias observados.
 
 ### [Nota geral de resiliência](https://dados.openfinancebrasil.org.br/portal-de-dados/resiliencia-de-apis/nota-geral-de-resiliencia)
 
-Preservar o valor oficial de 0 a 10 por entidade e mês, inclusive quando parcial. A metodologia considera as notas disponíveis de desempenho, das duas disponibilidades, de sobrecarga e de reporte. Registrar critérios ausentes separadamente. Não reconstruir o índice com dados incompletos nem substituir o componente de reporte por um valor de outra visão.
+Preservar o valor oficial de 0 a 10 por instituição e mês, inclusive quando parcial. A metodologia considera as notas disponíveis de desempenho, das duas disponibilidades, de sobrecarga e de reporte. Registrar critérios ausentes separadamente. Não reconstruir o índice com dados incompletos nem substituir o componente de reporte por um valor de outra visão.
 
 ## Comparação e retomada
 
-As séries diárias permanecem separadas das chamadas por par enquanto faltar uma regra de correspondência validada (`no_method_mapping`). Uma rota textual pode ter vários métodos. Desdobrar o total do par para cada método multiplicaria o volume. As notas têm nível institucional (`institution_only`). Nenhum desses estados habilita indicadores de serviço.
+As séries diárias permanecem separadas das chamadas por par enquanto faltar uma regra de correspondência validada (`no_method_mapping`). Uma rota textual pode ter vários métodos. Desdobrar o total do par para cada método multiplicaria o volume. O [catálogo de arquivos](https://dados.openfinancebrasil.org.br/portal-de-dados/arquivos) distingue os níveis das notas mensais. Os termos a seguir pertencem à resposta de cobertura do FlowWatch.
+
+| Notas | `grain` | `pair_comparison` |
+| --- | --- | --- |
+| Disponibilidade mensal, disponibilidade de 90 dias e sobrecarga | `month`, `server` | `server_only` |
+| Tempo de resposta | `month`, `level`, `entity` | `entity_level_only` |
+| Resiliência geral | `month`, `institution` | `institution_only` |
+
+Para tempo de resposta, `levels` enumera instituição (`institution`), conglomerado (`conglomerate`) e cadeira (`chair`). Nenhum desses estados habilita indicadores de serviço ou autoriza atribuir a nota a um par.
 
 Na raiz do clone, use a mesma coleção na prévia, sincronização e consulta. Para reproduzir o acompanhamento local desta rodada sem alterar o banco analítico padrão, use o caminho abaixo.
 

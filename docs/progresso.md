@@ -7,6 +7,24 @@ Base `origin/main` em `6b48940`. [PR #4 integrado](https://github.com/jorgeribei
 - Bloco C em andamento. Primeira família e R08/R09 aprovadas e integradas. Segunda família em revisão. A análise institucional das duas famílias depende das edições oficiais. Aguardar revisão conjunta antes da terceira família.
 - **F02.14 pendente, última etapa obrigatória da Sprint 02.** Somente após a revisão conjunta dos blocos A, B e C, com entregas reunidas e lacunas documentadas. D1 fará inventário em leitura. D2 aplicará apenas a limpeza aprovada em conjunto, em branch separada, com testes dos dois perfis e possibilidade de reversão. Encerrar antes da F03.2.
 
+## Revisão do [PR #5](https://github.com/jorgeribeiru/FlowWatch/pull/5) · 02/01/2027
+
+Em `4bdce0c`, os 17 testes externos executados fora do clone deram dez falhas e sete controles aprovados. Depois das correções passaram os 17 e os 24 das três revisões anteriores. Os ZIPs da revisão de histórico e os cenários de falha são sintéticos.
+
+| Correção | Commit | Evidência |
+| --- | --- | --- |
+| R11 | `2b2c90d` | Três falhas. Em ensaio adicional, o coletor de `28f86b0` gerou o inventário legado. Na troca direta, após 304 ou após 200 idêntico, `4bdce0c` aceitava duas v1. A correção preserva a v1 até 31/10, isola a divergente até 30/10 e aceita a v2 sem duplicação. Edições inativas, conflitos preexistentes, ausências reais e danos locais têm regressões próprias. |
+| R10 | `8de7746` | Três falhas. No kit 01, setembro permanece `missing_file`. Em outubro e novembro, segurança, clientes e portabilidade passaram de `no_records` para `out_of_scope`. Pagamentos mantém `observed`. Rota ausente no escopo e base vazia no integral mantêm `no_records`. |
+| R12 | `4423acc` | Quatro falhas. As notas de disponibilidade e sobrecarga identificam servidor. Tempo de resposta distingue nível e entidade. A nota geral continua por instituição. Verificadas as janelas e a paridade com a cobertura, inclusive sem ZIP. |
+
+**Dados reais.** Os dois perfis mantiveram 128.097 e 5.101.906 linhas. A comparação por posição de todas as colunas originais das quatro partições integrais com os Parquets externos do kit encontrou zero diferenças. Os quatro Markdown e respectivos JSONs normalizados de BTG → Nu e BTG → Itaú conservaram os hashes em relação a `4bdce0c`. As variações continuam em −6,55 e +8,83 p.p.
+
+**Consulta diária.** Na rota de consentimentos de novembro, serviço, CLI e API coincidiram nas 1.976 linhas gerais, 30 do servidor Banco do Brasil, 736 do cliente BTG e 30 do par. O controle independente do CSV reconfirmou as taxas de 25,51%, 95,62% e 20,25% de 03/11, com seus [denominadores distintos](resiliencia.md).
+
+**Portal ao vivo.** Em acervo temporário, descoberta e prévia mostraram janeiro de 2027, 15 conjuntos, 64 associações e nenhum ZIP. Duas sincronizações às 00h11min56s e 00h11min57s de Brasília produziram 15 pendências cada, zero falhas e zero bytes transferidos. A cobertura reproduziu as linhas de ambas. A granularidade do catálogo orienta a metodologia. Ainda faltam as edições e seus dicionários para publicar os indicadores.
+
+**Validação e retomada.** `uv sync --locked`, Ruff, formatação e suíte completa aprovados. Foram 236 testes em 106,62 s, com 208 rápidos, 15 do kit 01 e 13 do kit 02, sem pulos. Veja o [procedimento para inventários legados](coleta.md#histórico-anterior-à-r11). Aguardar revisão conjunta do PR em rascunho antes de prosseguir.
+
 ## F02.13 · Segunda família · 01/01/2027
 
 | Marco | Evidência |

@@ -93,7 +93,11 @@ Uma edição integral incompleta permite as comparações diárias observadas. O
 
 A CLI e a API acrescentam `periods` à resposta desse recurso. Para cada mês no intervalo, `status` distingue `missing_file`, `out_of_scope`, `no_records` e `observed`, separadamente de `closed`. Um limite omitido considera o extremo conhecido das fontes de chamadas e o outro limite informado. Sem fonte nem limites, a lista fica vazia. As linhas diárias não preenchem datas ausentes.
 
-Na cobertura de coleta das oito fontes, `methodology` descreve a janela esperada, o nível da medida, a unidade, a agregação e o limite de comparação com pares. `next_step` orienta a retomada. A [modelagem de resiliência](resiliencia.md) registra a distinção entre metodologia e observações validadas.
+**R10.** A falta de arquivo tem precedência. Com fonte demonstrativa, somente a base de pagamentos e o par declarado pertencem ao recorte. Um filtro explícito de outra base, cliente ou servidor retorna `out_of_scope`. O texto da rota não determina a base. Se o filtro estiver dentro do escopo e não houver linhas, o mês retorna `no_records`. Isso inclui uma base sem observações na fonte integral.
+
+**R11.** Na sincronização com escrita, antes de verificar versões ou reutilizar uma resposta 304, o coletor reconcilia metadados incompletos dos ZIPs preservados das duas famílias, inclusive edições inativas. Confere SHA-256, limites do arquivo, CRC e LEIA-ME. A lista `unreported` registra os campos sem valor reconhecível nessa leitura. Ela evita reabrir um arquivo a cada sincronização apenas porque faltam campos. A data de coleta e a origem são mantidas separadas da apuração e da geração. A prévia e a cobertura não migram o inventário. Veja a [recuperação do histórico](coleta.md#histórico-anterior-à-r11).
+
+**R12.** Na cobertura de coleta das oito fontes, `methodology` descreve a janela esperada, o nível da medida, a unidade, a agregação e o limite de comparação com pares. As notas mensais distinguem servidor, nível e entidade, ou instituição. Os níveis de tempo de resposta aparecem em `levels`. Os mesmos metadados são fornecidos com o ZIP pendente. `next_step` orienta a retomada. A [modelagem de resiliência](resiliencia.md) registra a distinção entre metodologia e observações validadas.
 
 ## Ingestão e versões do perfil demo
 
