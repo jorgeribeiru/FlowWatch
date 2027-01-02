@@ -4,7 +4,7 @@ from datetime import UTC, datetime
 from pathlib import Path
 
 from .. import reporting, resilience
-from ..ingest import KINDS
+from ..storage import KINDS
 from ..transfer import Http
 from .diagnostics import INSTITUTIONAL, _validate, coverage
 from .editions import FAILURES, Editions, read_metadata

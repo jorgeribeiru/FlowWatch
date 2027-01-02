@@ -9,8 +9,8 @@ from pathlib import Path
 import duckdb
 
 from ..full import has_payment_data, verify_artifacts
-from ..ingest import KINDS, sources
-from ..profiles import profile
+from ..storage import KINDS, sources
+from ..storage.profiles import profile
 
 DATASETS = {kind: name for name, kind in KINDS.items()}
 

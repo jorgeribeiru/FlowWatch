@@ -8,8 +8,8 @@ from math import fsum, isclose
 from duckdb import DuckDBPyConnection
 
 from .contracts import MissingCoverage, Query
-from .ingest import sources
 from .rules import PAYMENT_PAIRS_SQL
+from .storage import sources
 
 GROUPS = ("pair", "initiator", "without_server", "others_to_server", "ecosystem", "without_pair")
 REACH = ("05", "06", "07")

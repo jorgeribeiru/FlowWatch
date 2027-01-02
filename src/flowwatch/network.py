@@ -4,7 +4,7 @@ import re
 from calendar import monthrange
 from datetime import date
 
-from .ingest import sources
+from .storage import sources
 
 _LABELS = {
     "Dados do cliente": "pcm_reports_clients",

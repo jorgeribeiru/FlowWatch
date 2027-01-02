@@ -6,8 +6,8 @@ from uuid import UUID
 from duckdb import DuckDBPyConnection
 
 from .analysis import _calendar, funnel_coverage
-from .ingest import sources
 from .network import call_balance
+from .storage import sources
 
 _ROLES = {"pair-clients": ("cliente", "servidor"), "pair-servers": ("servidor", "cliente")}
 

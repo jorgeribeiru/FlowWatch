@@ -13,10 +13,10 @@ from uuid import uuid4
 
 import duckdb
 
-from .ingest import KINDS, sources
 from .network import network_totals
-from .profiles import ensure_profile, profile
 from .rules import PAYMENT_PAIRS_SQL
+from .storage import KINDS, schema, sources
+from .storage.profiles import ensure_profile, profile
 
 _ORIGIN = "https://dados.openfinancebrasil.org.br/arquivos/"
 MEMBER_LIMIT = 16 * 1024**3
@@ -379,7 +379,7 @@ def load_full(root: Path, db: Path, *, collected_at: str | None = None) -> list[
             ensure_profile(con, "integral")
             con.execute("SET memory_limit='256MB'")
             con.execute("SET threads=1")
-            con.execute(Path(__file__).with_suffix(".sql").read_text(encoding="utf-8"))
+            con.execute(schema("full.sql"))
             # Conferir as fontes herdadas uma vez. _prepare valida as novas edições.
             verify_artifacts(con, db)
             store.mkdir(exist_ok=True)
