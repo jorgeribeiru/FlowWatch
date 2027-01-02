@@ -7,6 +7,22 @@ Base `origin/main` em `4930253`. [PR #3 integrado](https://github.com/jorgeribei
 - Bloco C em andamento. Primeira família da F02.13 em revisão, com publicação analítica das duas novas fontes condicionada à obtenção das edições oficiais. Aguardar revisão conjunta antes da próxima família.
 - **F02.14 pendente, última etapa obrigatória da Sprint 02.** Somente após a revisão conjunta dos blocos A, B e C, com entregas reunidas e lacunas documentadas. D1 fará inventário em leitura. D2 aplicará apenas a limpeza aprovada em conjunto, em branch separada, com testes dos dois perfis e possibilidade de reversão. Encerrar antes da F03.2.
 
+## Revisão do [PR #4](https://github.com/jorgeribeiru/FlowWatch/pull/4) · R08 e R09
+
+Base local e remota em `9dc3102`. Os nove testes externos executados fora do clone reproduziram seis falhas e três controles aprovados. Os mesmos nove passaram após as correções. Os 15 testes externos das revisões do Bloco B também passaram. Os ensaios de falhas do portal e de edições institucionais usam respostas e ZIPs simulados.
+
+| Marco | Evidência |
+| --- | --- |
+| `0e38397` | Os quatro documentos de revisão locais estão protegidos pela regra da sprint. |
+| R08 · `f6dd01c` | Quatro falhas antes. A edição de novembro anunciada como outubro vai para quarentena com hash e motivo, com ou sem data. Testes conferem os bytes em disco, a data anterior, a entrada da edição correta e a repetição sem duplicação. Em 30/10, consentimentos fecham e chamadas continuam parciais. |
+| R09 · `a021431` | Duas falhas antes. HTTP 503, competência trocada e página ilegível preservam a última situação. Prévia, inventário, CLI e API distinguem uma consulta inconclusiva de uma lacuna real. A normalização restaura as quatro pendências sem alerta. |
+
+**Validação local.** Ruff e formatação aprovados. Suíte completa com 209 aprovados em 103,03 s, nove casos permanentes adicionais, 183 rápidos, 14 do kit 01 e 12 do kit 02. Nenhum pulo. A recuperação offline dos quatro originais levou 20,15 s. A regressão dos três arquivos com 2.673.617 linhas levou 6,34 s.
+
+**Controle independente.** A reconstrução temporária preservou 5.101.906 linhas. As oito conferências de rede fecharam. A leitura separada dos CSVs dos ZIPs por par com o módulo `csv` confirmou os 381 subtotais de cliente e 608 de servidor em volume bruto, sucessos, falhas de servidor, erros de cliente, válidas, linhas, dias e contrapartes. Nenhuma divergência. Os resultados de outubro e novembro seguem na tabela abaixo.
+
+**Retomada.** Aguardar revisão conjunta. Veja a [recuperação de inventário anterior à R08](coleta.md#competência-incompatível-em-acervo-anterior-à-r08). Continuam pendentes os originais institucionais e a validação dos dicionários. Para avaliação futura, considerar conferir ou reconstruir `referencias_rede` a partir do LEIA-ME na recarga e no `verify`. Alterações manuais coerentes entre colunas dessa tabela derivada podem passar pela verificação atual. A revisão não identificou esse desvio na carga normal.
+
 ## F02.13 · Primeira família em 01/01/2027
 
 | Commit | Evidência |
