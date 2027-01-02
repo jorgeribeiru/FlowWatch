@@ -8,7 +8,8 @@ import duckdb
 import pytest
 
 from flowwatch.analysis import _calendar, analyze
-from flowwatch.contracts import Query
+from flowwatch.contracts import MissingCoverage, Query
+from flowwatch.service import investigate
 
 Q = Query("a", "b", "2024-02", "2024-03", cutoff=10)
 
@@ -18,7 +19,8 @@ def con():
     with duckdb.connect() as db:
         db.execute("""
             CREATE TABLE funil (mes VARCHAR, fluxo VARCHAR, cliente_id VARCHAR,
-                servidor_id VARCHAR, servidor VARCHAR, etapa VARCHAR, requisicoes BIGINT);
+                servidor_id VARCHAR, servidor VARCHAR, etapa VARCHAR, requisicoes BIGINT,
+                base VARCHAR DEFAULT 'PAYMENTS');
             CREATE TABLE chamadas (data DATE, base VARCHAR, cliente_id VARCHAR, servidor_id VARCHAR,
                 endpoint VARCHAR, desfecho VARCHAR, classe_de_erro VARCHAR, chamadas BIGINT);
         """)
@@ -31,7 +33,65 @@ def add(con, server, before, after, client="a", flow="pagamento"):
         if counts is not None:
             for step, n in zip(("04a", "10"), counts, strict=True):
                 rows.append((month, flow, client, server, server.upper(), step, n))
-    con.executemany("INSERT INTO funil VALUES (?,?,?,?,?,?,?)", rows)
+    con.executemany("INSERT INTO funil VALUES (?,?,?,?,?,?,?,DEFAULT)", rows)
+
+
+@pytest.mark.parametrize("bad_step", ["04a", "10", "both"])
+def test_incompatible_pair_cannot_change_payment_analysis(local_case, bad_step):
+    db, q = local_case
+    other = "00000000-0000-4000-8000-000000000003"
+    with duckdb.connect(db) as con:
+        con.execute("""
+            UPDATE historico_funil SET
+                base=CASE WHEN etapa='10' THEN 'PAYMENTS/SECURITY'
+                          WHEN etapa IN ('05','06') THEN 'HYBRID' ELSE base END,
+                requisicoes=CASE etapa WHEN '04a' THEN 100 WHEN '10' THEN 50
+                                       WHEN '05' THEN 80 ELSE requisicoes END
+        """)
+    expected = investigate(db, q)
+    with duckdb.connect(db) as con:
+        con.execute(
+            """
+            INSERT INTO historico_funil
+            SELECT * REPLACE (
+                $other AS servidor_id,
+                CASE WHEN etapa IN ('04a','10') AND ($step='both' OR etapa=$step)
+                     THEN 'CLIENTS' ELSE base END AS base,
+                CASE WHEN etapa='10' THEN IF(mes=$first,20,90)
+                     WHEN etapa='05' THEN IF(mes=$first,80,10)
+                     ELSE requisicoes END AS requisicoes
+            ) FROM historico_funil
+        """,
+            dict(other=other, step=bad_step, first=q.before),
+        )
+        assert con.sql("SELECT count(*) FROM funil").fetchone() == (24,)
+    with pytest.raises(MissingCoverage, match="04a e 10"):
+        investigate(db, replace(q, server=other))
+    result = investigate(db, q)
+    for key in ("comparisons", "ranking", "stages", "volume", "narrative"):
+        assert result[key] == expected[key]
+    for group in ("pair", "initiator", "ecosystem"):
+        comparison = result["comparisons"][group]
+        assert comparison["delta_pp"] == 0
+        for period in comparison["periods"]:
+            assert (period["rate"], period["stages"]["05"]) == (0.5, 80)
+
+
+def test_payment_steps_cannot_be_combined_across_months_or_flows(con):
+    add(con, "b", (100, 20), (100, 90))
+    add(con, "b", (100, 50), (100, 50), flow="outro")
+    con.execute(
+        """
+        UPDATE funil SET base='CLIENTS' WHERE fluxo='pagamento'
+        AND ((mes=? AND etapa='04a') OR (mes=? AND etapa='10'))
+    """,
+        [Q.before, Q.after],
+    )
+    with pytest.raises(MissingCoverage, match=Q.before):
+        analyze(con, Q)
+    con.execute("UPDATE funil SET base='PAYMENTS' WHERE mes=?", [Q.before])
+    with pytest.raises(MissingCoverage, match=Q.after):
+        analyze(con, Q)
 
 
 def test_group_ratio_and_volume_decomposition(con):

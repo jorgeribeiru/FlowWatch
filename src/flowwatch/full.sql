@@ -20,6 +20,15 @@ CREATE TABLE IF NOT EXISTS revisoes_integrais (
     PRIMARY KEY (kind, mes, versao)
 );
 
+CREATE TABLE IF NOT EXISTS indicadores_revisao (
+    kind VARCHAR NOT NULL,
+    mes VARCHAR NOT NULL,
+    versao INTEGER NOT NULL,
+    sha256 VARCHAR NOT NULL,
+    pagamento BOOLEAN NOT NULL,
+    PRIMARY KEY (kind, mes, versao, sha256)
+);
+
 CREATE OR REPLACE VIEW fontes_ativas AS
 SELECT * EXCLUDE (recebido_em), 'integral' AS cobertura,
        NULL::VARCHAR AS cliente_id, NULL::VARCHAR AS servidor_id

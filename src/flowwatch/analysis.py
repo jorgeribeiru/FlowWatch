@@ -8,18 +8,31 @@ from math import fsum, isclose
 from duckdb import DuckDBPyConnection
 
 from .contracts import MissingCoverage, Query
+from .ingest import sources
 
 GROUPS = ("pair", "initiator", "without_server", "others_to_server", "ecosystem", "without_pair")
 REACH = ("05", "06", "07")
 
+# A cobertura exige ao menos uma base positiva. A análise também precisa dos
+# pares elegíveis com 04a zero para explicar a taxa indefinida e a composição.
+PAYMENT_PAIRS_SQL = """
+SELECT mes, fluxo, cliente_id, servidor_id, max(requisicoes) FILTER (etapa='04a') AS n
+FROM period
+WHERE fluxo='pagamento' AND etapa IN ('04a','10') AND base IN ('PAYMENTS','PAYMENTS/SECURITY')
+GROUP BY mes, fluxo, cliente_id, servidor_id
+HAVING count(DISTINCT etapa) = 2
+"""
+
 # Cada observação contribui uma vez para cada população aplicável. A linha
 # partner é uma projeção separada, nunca somada de novo à do iniciador.
-FUNNEL_SQL = """
-WITH selected AS (
+FUNNEL_SQL = f"""
+WITH period AS (
+    SELECT * FROM funil WHERE mes IN ($3, $4)
+), selected AS (
     SELECT mes, servidor_id, servidor, etapa, requisicoes,
-           cliente_id = ? AS initiator, servidor_id = ? AS holder
-    FROM funil
-    WHERE fluxo = 'pagamento' AND mes IN (?, ?)
+           cliente_id = $1 AS initiator, servidor_id = $2 AS holder
+    FROM period
+    SEMI JOIN ({PAYMENT_PAIRS_SQL}) USING (mes, fluxo, cliente_id, servidor_id)
 )
 SELECT mes, population, CASE WHEN population = 'partner' THEN servidor_id END AS partner,
        min(servidor), etapa, sum(requisicoes)
@@ -65,8 +78,20 @@ def _period(stages: dict) -> dict:
     )
 
 
-def _comparison(before: dict, after: dict) -> dict:
+def _comparison(before: dict, after: dict, coverage: list, reason: str | None) -> dict:
     a, b = _period(before), _period(after)
+    if reason:
+        for period, source in zip((a, b), coverage, strict=True):
+            if source["closed"] is False:
+                period.update(rate=None, reason=reason)
+        return dict(
+            periods=[a, b],
+            reach_delta_pp=dict.fromkeys((*REACH, "09a")),
+            delta_pp=None,
+            delta_y=None,
+            relative_change=None,
+            reason=reason,
+        )
     r0, r1 = a["rate"], b["rate"]
     delta = r1 - r0 if None not in (r0, r1) else None
     return dict(
@@ -86,7 +111,7 @@ def _comparison(before: dict, after: dict) -> dict:
     )
 
 
-def _populations(con, query: dict, q: Query) -> tuple[dict, dict, dict]:
+def _populations(con, query: dict, q: Query, coverage: list, reason: str | None):
     populations = defaultdict(dict)
     names = {}
     months = (q.before, q.after)
@@ -98,11 +123,17 @@ def _populations(con, query: dict, q: Query) -> tuple[dict, dict, dict]:
         populations[group, partner, month][step] = count
     for month in months:
         if not populations["pair", None, month]:
-            raise MissingCoverage(f"Sem cobertura do funil de pagamento para o par em {month}.")
+            raise MissingCoverage(
+                f"Sem cobertura do funil de pagamento para o par em {month}. "
+                "São necessárias as etapas 04a e 10 com bases compatíveis."
+            )
     if any(not {"04a", "10"} <= steps.keys() for steps in populations.values()):
         raise ValueError("Cobertura incompleta das etapas 04a e 10.")
     comparisons = {
-        group: _comparison(*(populations[group, None, m] for m in months)) for group in GROUPS
+        group: _comparison(
+            populations[group, None, q.before], populations[group, None, q.after], coverage, reason
+        )
+        for group in GROUPS
     }
     partners = {key: [populations["partner", key, m] for m in months] for key in names}
     return comparisons, partners, names
@@ -187,6 +218,17 @@ def _calendar(month: str) -> tuple[date, date, date, date]:
     return first, last, start, end
 
 
+def funnel_coverage(active: list[dict], months: list[str]) -> list[dict]:
+    """A edição só fecha no último dia civil. O recorte legado não declara a data."""
+    limits = {s["mes"]: s.get("dados_ate") for s in active if s["kind"] == "funil"}
+    rows = []
+    for month in months:
+        until = limits.get(month)
+        closed = until == _calendar(month)[1].isoformat() if until else None
+        rows.append(dict(month=month, dados_ate=until, closed=closed))
+    return rows
+
+
 def _volume(pair: dict, windows: list) -> dict:
     periods = []
     for (_, _, start, end), period in zip(windows, pair["periods"], strict=True):
@@ -253,7 +295,7 @@ def _window(days: dict, start: date, end: date) -> dict:
     )
 
 
-def _technical(con, query: dict, windows: list, pair: dict) -> dict:
+def _technical(con, query: dict, windows: list, pair: dict, coverage: list) -> dict:
     days = {
         day: dict(date=day.isoformat(), valid=s + f, success=s, failures=f)
         for day, s, f in con.execute(query["sql"], query["params"]).fetchall()
@@ -269,13 +311,19 @@ def _technical(con, query: dict, windows: list, pair: dict) -> dict:
     if not days:
         report["reason"] = "Sem dados técnicos para este par, rota e períodos."
         return report
-    for (first, last, start, end), period in zip(windows, pair["periods"], strict=True):
+    for (first, last, start, end), period, source in zip(
+        windows, pair["periods"], coverage, strict=True
+    ):
         report["civil"].append(_window(days, first, last))
         report["comparable"].append(_window(days, end - timedelta(days=27), end))
         cohort = _window(days, start, end)
         stages = period["stages"]
         cohort["matches_funnel"] = None
-        if not cohort["missing"] and "01" in stages and "02" in stages:
+        if (
+            source["closed"] is not False
+            and not cohort["missing"]
+            and {"01", "02"} <= stages.keys()
+        ):
             cohort["matches_funnel"] = (cohort["valid"], cohort["success"]) == (
                 stages["01"],
                 stages["02"],
@@ -284,8 +332,8 @@ def _technical(con, query: dict, windows: list, pair: dict) -> dict:
     return report
 
 
-def analyze(con: DuckDBPyConnection, q: Query) -> dict:
-    """Investigue dois meses fechados. A conexão e sua transação pertencem ao chamador."""
+def analyze(con: DuckDBPyConnection, q: Query, *, active: list[dict] | None = None) -> dict:
+    """Investigue dois meses. A conexão e sua transação pertencem ao chamador."""
     if q.before >= q.after or q.cutoff < 1:
         raise ValueError("Informe meses em ordem crescente e corte positivo.")
     ids = [q.client, q.server]
@@ -296,14 +344,46 @@ def analyze(con: DuckDBPyConnection, q: Query) -> dict:
         "funil": dict(sql=FUNNEL_SQL, params=ids + months),
         "chamadas": dict(sql=CALLS_SQL, params=ids + dates),
     }
-    comparisons, partners, names = _populations(con, queries["funil"], q)
-    ranking, stages = _rank(comparisons["initiator"], partners, names, q.cutoff)
+    if active is None:
+        active = sources(con) if ("fontes_ativas",) in con.execute("SHOW TABLES").fetchall() else []
+    coverage = funnel_coverage(active, months)
+    partial = [
+        f"{row['month']} com dados até {row['dados_ate']}"
+        for row in coverage
+        if row["closed"] is False
+    ]
+    reason = "Funil parcial em " + " e ".join(partial) + "." if partial else None
+    comparisons, partners, names = _populations(con, queries["funil"], q, coverage, reason)
     pair = comparisons["pair"]
+    if reason:
+        ranking = dict(
+            rows=[],
+            coverage=[None, None],
+            rate_pp=None,
+            mix_pp=None,
+            cutoff=q.cutoff,
+            reason=reason,
+        )
+        stages = []
+        volume = dict(
+            periods=[],
+            expected=None,
+            difference=None,
+            duration=None,
+            intensity=None,
+            conversion=None,
+            reason=reason,
+            order=[],
+        )
+    else:
+        ranking, stages = _rank(comparisons["initiator"], partners, names, q.cutoff)
+        volume = _volume(pair, windows)
     return dict(
+        funnel_coverage=coverage,
         comparisons=comparisons,
         ranking=ranking,
         stages=stages,
-        volume=_volume(pair, windows),
-        technical=_technical(con, queries["chamadas"], windows, pair),
+        volume=volume,
+        technical=_technical(con, queries["chamadas"], windows, pair, coverage),
         queries=queries,
     )

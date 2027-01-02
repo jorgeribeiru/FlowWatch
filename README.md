@@ -2,6 +2,31 @@
 
 Investigue a conversão de consentimentos de pagamentos com redirecionamento. Compare dois meses, identifique quais detentores mais contribuíram para a variação e confira as evidências no mesmo relatório. Estudo independente com [dados públicos do Open Finance Brasil](https://dados.openfinancebrasil.org.br/portal-de-dados/arquivos) preservados em 26/12/2026.
 
+## Coleta automática local
+
+Use Python 3.12 e [uv](https://docs.astral.sh/uv/). Na raiz do clone, consulte o [catálogo oficial](https://dados.openfinancebrasil.org.br/portal-de-dados/arquivos) e veja a estimativa de armazenamento antes de sincronizar.
+
+```powershell
+uv sync --locked
+uv run --locked flowwatch discover
+uv run --locked flowwatch sync --preview
+uv run --locked flowwatch sync
+uv run --locked flowwatch coverage
+```
+
+`discover` percorre as competências do formulário e lista conjuntos, temas e links oficiais. `sync` percorre por padrão todo o histórico anunciado. Ele usa `.local/integral.duckdb` e a pasta adjacente `.files`. Pode iniciar sem kit. Se ainda não há partições analisáveis, consulte `coverage` para ver as pendências. A saúde e as investigações exigem um banco publicado.
+
+A prévia informa os bytes conhecidos dos ZIPs (`known_bytes`), arquivos de tamanho desconhecido (`unknown_sizes`) e espaço disponível (`free_bytes`). Reserve também espaço para as revisões, os Parquets e o CSV temporário da maior partição. Uma soma de zero com tamanhos desconhecidos é inconclusiva. Para limitar a execução ou usar um banco separado, repita os mesmos filtros na prévia e na carga.
+
+```powershell
+$escopo = @('--db', '.local/historico.duckdb', '--dataset', 'funil-de-conversao', '--start', '2026-10', '--end', '2026-11')
+uv run --locked flowwatch sync @escopo --preview
+uv run --locked flowwatch sync @escopo
+uv run --locked flowwatch coverage @escopo
+```
+
+Repita `sync` após interrupções. Para reconsultar também URLs oficiais conhecidas que saíram do catálogo, inclua `--recheck-known` na prévia e na execução. Uma pendência ou um 404 preserva a edição local aprovada. O código de saída 0 inclui meses ainda sem publicação. O código 2 com resultado JSON indica falha parcial ou de descoberta, detalhada em `issues` ou `rows`. O código 1 indica erro da operação. O Agendador do Windows pode executar [scripts/sync.ps1](scripts/sync.ps1) diariamente. Consulte o [guia de operação](docs/coleta.md) para ativar, verificar e desativar o agendamento.
+
 ## Instalação e demonstração integral
 
 Use [uv](https://docs.astral.sh/uv/) e Python 3.12. O uv instala o interpretador e as dependências se necessário. Depois da instalação, as análises são locais, sem credenciais ou acesso ao portal.
@@ -33,7 +58,7 @@ O perfil padrão `demo` mantém o banco `.local/flowwatch.duckdb`. Cada banco ac
 uv run flowwatch demo --data-dir ../FlowWatch_Kit_Sprint_01/entrada
 ```
 
-A demonstração carrega os quatro CSVs, verifica a base e gera dois pareceres. Os caminhos saem no terminal. Abra o Markdown em `.local/reports/` e o JSON de mesmo nome para investigar uma afirmação. O nome inclui os dois IDs, os meses e o corte. Uma nova execução com os mesmos filtros substitui os relatórios locais. Use outro `--output-dir` para preservar uma execução.
+A demonstração carrega os quatro CSVs, verifica a base e gera dois pareceres. Os caminhos saem no terminal. Abra o Markdown em `.local/reports/` e o JSON de mesmo nome para investigar uma afirmação. O nome inclui os IDs, os meses, o corte e uma assinatura do conteúdo. Repetir uma exportação idêntica reutiliza os arquivos. Uma nova edição preserva as anteriores.
 
 ### Outros filtros e comandos individuais
 
@@ -73,6 +98,7 @@ As consultas de etapas aceitam fluxo. As de chamadas aceitam base e rota exata. 
 - O ranking separa variação da taxa e da participação de cada detentor. O corte vale nos dois meses. O residual reúne também entradas e saídas. Quando só há exposição em um mês, a contribuição líquida do residual é atribuída à composição por convenção.
 - A semana pertence ao mês da sexta-feira de fechamento. A estimativa aplica a taxa anterior à nova base. O resultado depende da ordem das substituições e não quantifica Pix liquidados, pessoas ou perdas financeiras.
 - O perfil parcial cobre chamadas apenas de BTG para Nu. O integral também mostra a série do Itaú. Em ambos faltam 26 a 30 de setembro na primeira coorte. Datas sem registro ficam ausentes. Mesmo com todas as datas, uma divergência em relação ao funil não identifica falha ou causa.
+- Confira a data de fechamento do funil. Se uma edição declarar um mês incompleto, o parecer informa até quando existem contagens e suspende as comparações e projeções mensais. A cobertura das chamadas é independente.
 - Para auditar, localize o código da tabela em `evidence`, siga os caminhos em `inputs` e `result`, confira versão e hash em `sources` e consulte `queries` para ver o SQL e os parâmetros. A consulta pressupõe a mesma versão ativa. Veja o [contrato](docs/contrato.md).
 
 ### Quando o parecer limita a interpretação
@@ -105,6 +131,8 @@ Para outro banco, defina `$env:FLOWWATCH_DB` antes de iniciar. Em outro terminal
 $base = 'http://127.0.0.1:8000'
 $filtros = 'client=0bd0b05e-ce18-5105-bbe9-ddf16a79eff9&server=926e3037-a685-553c-afa3-f7cb46ff8084&before=2026-10&after=2026-11&cutoff=500'
 Invoke-RestMethod "$base/health"
+Invoke-RestMethod "$base/coverage"
+Invoke-RestMethod "$base/coverage?dataset=funil-de-conversao&start=2026-10"
 Invoke-RestMethod "$base/catalog/coverage"
 Invoke-RestMethod "$base/catalog/reconciliation?start=2026-11&end=2026-11"
 Invoke-RestMethod "$base/comparisons?$filtros"
@@ -113,6 +141,8 @@ Invoke-RestMethod "$base/investigation?$filtros"
 ```
 
 O documento OpenAPI está em `/openapi.json`. As rotas usam GET. `/catalog/{resource}` recebe os mesmos filtros da CLI como parâmetros da URL. A investigação retorna o JSON completo. Comparações e ranking recortam suas seções. Um filtro inválido gera 422, ausência de funil na investigação gera 404 e indisponibilidade do banco gera 503. A falta de chamadas mantém a investigação disponível com `technical.available=false`. Encerre com Ctrl+C antes de atualizar o banco em outro processo.
+
+No perfil integral, `/coverage` lê a situação da coleta e `/catalog/coverage` agrega as partições validadas. `/health` verifica o catálogo rapidamente. Para conferir os hashes dos ZIPs e Parquets ativos, os dicionários e as contagens, use `uv run --locked flowwatch verify --profile integral`. A API não inicia downloads.
 
 Os grupos de desenvolvimento e API são instalados por padrão. Para executar somente o núcleo, use `uv run --locked --no-default-groups flowwatch verify`.
 

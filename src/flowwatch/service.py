@@ -11,6 +11,7 @@ from .analysis import analyze
 from .catalog import query_catalog
 from .contracts import Query, validate
 from .evidence import evidence, narrative
+from .full import verify_artifacts
 from .ingest import sources
 from .profiles import profile
 
@@ -33,9 +34,19 @@ def catalog(db: Path, resource: str, filters: dict) -> dict:
         }
 
 
+def health(db: Path) -> dict:
+    """Sondagem do catálogo local, sem varrer os arquivos ou recalcular hashes."""
+    with connect(db) as con:
+        rows = con.execute("SELECT sum(linhas) FROM fontes_ativas").fetchone()[0]
+        if not rows:
+            raise ValueError("Catálogo sem partições ativas.")
+        return {"status": "ok", "rows": rows}
+
+
 def verify(db: Path) -> dict:
     """Confronta partições ativas com o catálogo, sem reler gabaritos."""
     with connect(db) as con:
+        verify_artifacts(con, db)
         manifest = sources(con)
         counts = con.execute("""
             SELECT 'funil', mes, versao, count(*) FROM funil GROUP BY ALL
@@ -90,6 +101,7 @@ def _call_coverage(result: dict, active: list[dict]) -> list[dict]:
                 start=min(dates),
                 end=max(dates),
                 status=status,
+                dados_ate=source.get("dados_ate") if source else None,
                 source=source["arquivo"] if status in ("observed", "no_records") else None,
                 version=source["versao"] if source else None,
                 sha256=source["sha256"] if source else None,
@@ -103,9 +115,9 @@ def _call_coverage(result: dict, active: list[dict]) -> list[dict]:
 def investigate(db: Path, q: Query) -> dict:
     validate(q)
     with connect(db) as con:
-        result = analyze(con, q)
         scope = profile(con)
         active = sources(con)
+        result = analyze(con, q, active=active)
         coverage = _call_coverage(result, active)
         result["technical"]["coverage"] = coverage
         consulted = {row["source"] for row in coverage if row["source"]}

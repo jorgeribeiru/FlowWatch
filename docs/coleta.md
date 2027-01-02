@@ -1,0 +1,110 @@
+# Operação da coleta local
+
+## Fonte e escopo
+
+A página [Arquivos publicados](https://dados.openfinancebrasil.org.br/portal-de-dados/arquivos) oferece o formulário mensal `mes`. Na verificação de 01/01/2027 não foi identificada API pública documentada para esses arquivos mensais. A descoberta lê o HTML, as opções de competência, os identificadores `data-conjunto`, os temas `data-tipo` e os links de download. As chamadas transacionais de pagamento ficam fora da coleta.
+
+A sincronização seleciona links HTTPS do próprio host com nome `AAAA-MM_conjunto.zip`. O mesmo conjunto e mês em vários temas gera uma tentativa. Links conflitantes, páginas vazias e competências devolvidas incorretamente aparecem em `issues`. O programa não constrói URLs históricas de ZIP a partir de meses supostos. O alcance do histórico depende do que o portal publicar. A opção `--recheck-known` inclui endereços já documentados na coleção local.
+
+## Prévia e sincronização
+
+Na raiz do projeto execute `uv sync --locked`. Antes de uma carga volumosa, consulte a prévia, confira o disco e delimite o intervalo se necessário.
+
+```powershell
+uv run --locked flowwatch discover
+uv run --locked flowwatch sync --preview
+uv run --locked flowwatch sync
+uv run --locked flowwatch coverage
+uv run --locked flowwatch verify --profile integral
+```
+
+A prévia consulta os cabeçalhos HTTP sem baixar os ZIPs. `files` inclui URLs com falha de sondagem. Os tamanhos podem mudar entre a sondagem e a transferência. A execução é sequencial. Cada transferência confere a disponibilidade de espaço, com reserva de 512 MiB e margem para duas cópias do tamanho conhecido. Antes da conversão de uma fonte suportada, a checagem inclui espaço para o original e duas vezes o tamanho declarado do CSV. Esses limites não garantem espaço para todo um lote com tamanhos desconhecidos.
+
+O cliente aceita apenas HTTPS no domínio oficial, inclusive após redirecionamento. Limites de 8 MiB por página, 8 GiB por download, timeout de 30 segundos por operação e três tentativas em falhas transitórias, com esperas de um e dois segundos. Um 404 encerra a tentativa daquele arquivo. Sem ETag forte, a execução pode baixar novamente os mesmos bytes para comparar SHA-256. Com ETag forte, uma resposta 304 permite reutilizar a edição conferida. Uma mudança de metadados provoca nova verificação de conteúdo.
+
+### Após falha ou interrupção
+
+1. Consulte `coverage`, o campo `reason` e o log. O retorno 2 indica falha parcial ou problema de descoberta. Verifique `issues`, `failed` e `pending` separadamente. Fontes sem publicação podem ficar pendentes mesmo com retorno 0.
+2. Corrija a causa local, por exemplo espaço insuficiente. Repita a mesma sincronização. O arquivo parcial e seu controle de URL, ETag forte e tamanho conhecido permitem retomar com Range e If-Range. Um HTTP 206 com faixa ou comprimento inconsistente invalida o controle. A execução seguinte pode buscar o arquivo inteiro. Compare `downloaded_bytes` com `original.size` para distinguir tráfego recebido e tamanho final.
+3. Execute `verify --profile integral` para conferir a publicação local. Uma falha de integridade em uma partição ativa impede nova publicação nesse banco. Preserve a coleção afetada e restaure de uma cópia íntegra ou reconstrua em outro caminho. Uma fonte ausente no portal não revoga o histórico local.
+4. Se a fonte antiga voltar a responder, use `sync --preview --recheck-known` e depois `sync --recheck-known`. A opção não recupera edições que deixaram de ser servidas.
+
+### Restauração e lacunas
+
+- **Banco restaurado e pasta preservada.** Guarde cópia dos dois antes de intervir. Execute `sync` no conjunto e período afetados. O coletor verifica a maior edição registrada no histórico local, republica o ZIP íntegro quando necessário e preserva origem e data de coleta conhecidas. Uma data ausente no estado antigo fica nula. Confira `recovered`, a versão em `coverage` e o resultado de `verify`. Uma resposta 304, a oferta de uma edição antiga ou a retirada do link não impedem a recuperação local. Se o original falhar na conferência, a última versão válida permanece ativa e `reason` indica o problema.
+- **ZIP ausente.** Confira `editions` por hash e o campo `preserved`. Para edição inativa, procure uma cópia confiável do mesmo ZIP no backup ou kit, confira o SHA-256 com `Get-FileHash` e recomponha a pasta em uma cópia separada da coleção. Compare com o hash registrado antes de repor um arquivo ausente. Para um conjunto sem interpretador, repita `sync` para buscar a edição disponível, que pode ser diferente da perdida. Sem backup nem publicação com o mesmo hash, a recuperação exata fica pendente.
+- **Intervalo ausente.** Compare `sync --preview --dataset funil-de-conversao --start 2026-10 --end 2026-11` com `coverage` usando os mesmos filtros. Verifique `requested` e `issues`. A CLI de sincronização retorna 2 se houver lacunas diagnosticadas. Uma linha com `listed=false` e `validated=true` pode continuar consultável a partir do histórico local. Um intervalo vazio não permite concluir que o volume foi zero.
+- **ZIP rejeitado.** A carga integral guarda o original e o motivo em `<banco>.files/quarentena/`. Falhas antes da carga ficam em `<banco>.files/coleta/quarentena/`. Preserve o material para análise e repita a sincronização quando houver uma edição íntegra. O CRC confere os membros do ZIP, sem validar a equivalência semântica entre CSV e JSONL.
+
+Para testar em outro banco passe o mesmo `--db` à prévia, à sincronização e a `coverage`. Para a API, defina `FLOWWATCH_DB` com o caminho absoluto. O diretório `<banco>.files/coleta/` guarda estado, tentativas parciais, originais ainda sem interpretação e quarentena de pré-validação. As fontes suportadas usam também a estrutura Bronze/Silver. Mantenha banco e pasta juntos. O sistema libera o bloqueio por banco ao encerrar o processo. O DuckDB pode recusar a escrita se outro processo mantiver uma consulta aberta. Nesse caso repita após a leitura.
+
+Se o portal voltar a oferecer uma versão intermediária, confira o hash em `editions` e a data em `collected`. A tentativa atualiza `last_attempt` e, em caso de sucesso, `last_success`. Um ZIP divergente fica em quarentena e uma próxima versão legítima pode ser recebida normalmente. Se a mensagem indicar conflito no próprio histórico, preserve o inventário e ambas as cópias. Compare com o manifesto ou um backup confiável em ambiente separado antes de restaurar a coleção.
+
+### Conferência única de acervo anterior à R06
+
+Na raiz do clone, aponte `$acervo` para uma pasta de originais confiáveis. Repita para o Bronze e para `coleta/originais` de cada acervo legado, se presentes. O comando lê todos os membros sem extraí-los. O primeiro erro interrompe o ensaio. Registre os hashes dos ZIPs conferidos para evitar repetir a varredura em consultas rotineiras.
+
+```powershell
+$acervo = (Resolve-Path ../FlowWatch_Kit_Sprint_02/originais).Path
+@'
+from pathlib import Path
+from zipfile import ZipFile
+import sys
+from flowwatch.full import check_archive_limits
+
+paths = sorted(Path(sys.argv[1]).rglob("*.zip"))
+if not paths:
+    raise SystemExit("Nenhum ZIP encontrado")
+for path in paths:
+    with ZipFile(path) as archive:
+        check_archive_limits(archive)
+        if len(set(archive.namelist())) != len(archive.infolist()):
+            raise SystemExit(f"Membros duplicados em {path}")
+        bad = archive.testzip()
+        if bad is not None:
+            raise SystemExit(f"CRC inválido em {path} / {bad}")
+        print(path.name, len(archive.infolist()), "OK")
+'@ | uv run --locked python - "$acervo"
+```
+
+Em caso de erro, preserve o arquivo e recupere uma cópia íntegra da mesma edição. A conferência do CRC complementa a comparação do SHA-256 com o manifesto. A carga de novas edições já executa a verificação dos membros.
+
+## Agendador de Tarefas do Windows
+
+O projeto não registra tarefa ao instalar ou testar. O script usa o interpretador da pasta `.venv`, caminhos absolutos e o banco integral padrão. A API pode permanecer desligada. Para validar o script sem baixar ZIPs, execute na raiz do clone
+
+```powershell
+$script = (Resolve-Path .\scripts\sync.ps1).Path
+powershell.exe -NoProfile -NonInteractive -File $script -Preview
+```
+
+Os logs ficam em `.local\logs\sync-*.log`, com início, banco, saída da CLI e código de término. Para banco alternativo, use `-Database` com caminho absoluto. Para incluir origens antigas, acrescente `-RecheckKnown`. Respeite a política de execução de scripts da máquina.
+
+### Ativação opcional após revisão
+
+Este exemplo cadastra uma tarefa diária às 08h locais para o usuário conectado. Execute apenas quando decidir ativar o agendamento. Não sobrescreve uma tarefa existente. Mantenha o clone e o ambiente virtual nesse caminho.
+
+```powershell
+$nome = 'FlowWatch-Coleta'
+$raiz = (Resolve-Path .).Path
+$script = (Resolve-Path .\scripts\sync.ps1).Path
+$exe = (Get-Command powershell.exe).Source
+$argumentos = '-NoProfile -NonInteractive -WindowStyle Hidden -File "' + $script + '"'
+$acao = New-ScheduledTaskAction -Execute $exe -Argument $argumentos -WorkingDirectory $raiz
+$hora = New-ScheduledTaskTrigger -Daily -At '08:00'
+$opcoes = New-ScheduledTaskSettingsSet -MultipleInstances IgnoreNew -StartWhenAvailable
+Register-ScheduledTask -TaskName $nome -Action $acao -Trigger $hora -Settings $opcoes
+Get-ScheduledTaskInfo -TaskName $nome
+```
+
+Para suspender, reativar ou consultar a tarefa, use o comando correspondente.
+
+```powershell
+Disable-ScheduledTask -TaskName 'FlowWatch-Coleta'
+Enable-ScheduledTask -TaskName 'FlowWatch-Coleta'
+Get-ScheduledTaskInfo -TaskName 'FlowWatch-Coleta'
+```
+
+## Validação sem rede
+
+`uv run --locked pytest -m "not real"` usa respostas HTTP simuladas e arquivos sintéticos. Com `FLOWWATCH_KIT_FULL` configurado, `uv run --locked pytest tests/test_collection.py -k offline_history` usa transporte simulado e os quatro ZIPs reais preservados. Os resultados desses testes medem o processamento local. O [registro da verificação no portal](progresso.md) identifica separadamente o que foi obtido pela rede.

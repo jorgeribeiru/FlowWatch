@@ -12,7 +12,7 @@ Um arquivo DuckDB pertence a um único perfil. `demo` é a carga original da Spr
 
 Na primeira carga, `collected_at` opcional registra em `coletado_em` a data documentada de coleta, nula se desconhecida. O catálogo interno `revisoes_integrais` guarda também o instante local de ingestão em `recebido_em` (TIMESTAMPTZ), excluído do resultado comparável. `gerado_em`, `apurado_em` e `dados_ate` descrevem a edição oficial. `origem` identifica a URL, `sha256` identifica o ZIP. O manifesto é a âncora de confiança local.
 
-1. Bronze preserva o ZIP e o LEIA-ME em `<banco>.files/bronze/`. A validação exige a estrutura da edição do kit, com CSV, JSONL e LEIA-ME. O CSV é lido em blocos de 1 MiB. A segunda representação permanece no ZIP. Limites por membro processado de 8 GiB para CSV e 1 MiB para LEIA-ME.
+1. Bronze preserva o ZIP e o LEIA-ME em `<banco>.files/bronze/`. Antes de ler qualquer membro, a carga confere a estrutura e os limites de expansão de 24 GiB por ZIP, 8 GiB por CSV, 1 MiB para LEIA-ME e 16 GiB para JSONL ou outro membro. A primeira publicação exige CRC válido em todos os membros. A leitura do CSV e do JSONL usa blocos de 1 MiB. O JSONL permanece no ZIP, sem interpretação ou carga adicional. A inspeção preliminar do dicionário sozinha não certifica o ZIP.
 2. Silver guarda um Parquet Zstandard por conjunto, mês e revisão. O DuckDB lê o CSV temporário com uma thread e limite configurado de 256 MB para o gerenciador de memória. Confere esquema, domínio, datas, contagens e unicidade das etapas. Os campos `sha256_csv` e `sha256_parquet` permitem conferir os conteúdos. Os caminhos `bronze`, `dicionario` e `parquet` são relativos à pasta `.files`.
 3. A transação publica apenas a maior versão validada por conjunto e mês. A recarga da mesma edição verifica a integridade dos artefatos. Uma falha de validação reverte o lote e, se há uma cópia do ZIP, preserva o arquivo e o motivo em quarentena. Um manifesto inválido pode ser recusado antes da cópia. Se houver interrupção entre gravar arquivos e confirmar o catálogo, os arquivos ainda invisíveis só são reaproveitados com hashes iguais. As views usam caminhos absolutos. Após mover banco e pasta juntos, repita a carga antes de consultar.
 
@@ -32,6 +32,39 @@ Para reconciliar, o conjunto de partida reúne os pares do funil de `pagamento`.
 
 Datas completas não garantem medição exaustiva. Ausência de registro não prova ausência de tráfego. Os arquivos por par têm escopo diferente dos totais do portal que incluem chamadas sem par identificado. Nenhum estado permite atribuir causalidade.
 
+## Bloco B · execução e cobertura
+
+`flowwatch.portal.discover(http)` lê o seletor mensal e associa os identificadores de conjuntos aos temas e links HTTPS. `flowwatch.collection.sync(db, ...)` aceita `preview`, `dataset`, `start`, `end` e `recheck_known`. A prévia lê o catálogo e os cabeçalhos. A execução usa o perfil integral, processa um arquivo por vez e registra o estado após cada tentativa por substituição atômica de `coleta/estado.json`. Uma falha posterior mantém as edições já publicadas. O bloqueio de sincronização é exclusivo por banco.
+
+Para funil e chamadas por par, a inspeção do LEIA-ME gera um manifesto temporário. A origem deve corresponder ao endereço oficial canônico da edição. O carregador do Bloco A valida o CSV e publica a revisão. Outros conjuntos passam por verificação de ZIP e CRC e ficam preservados por hash, pendentes de contrato analítico. A confiança na primeira coleta depende do transporte HTTPS e da origem. O SHA-256 local identifica mudanças posteriores.
+
+Para cada conjunto e competência suportados, a sincronização confronta todas as versões do inventário com as revisões do DuckDB, inclusive inativas. Para recuperar a maior versão válida basta republicar essa edição. Antes de publicar um ZIP recebido, o coletor compara origem e SHA-256 com o histórico da versão, inclusive quando um banco restaurado perdeu a revisão intermediária. Divergência no recebido leva à quarentena. Um conflito já presente no histórico interrompe a sincronização daquela competência sem escolher entre as cópias. A revalidação mantém a origem e a data da primeira coleta, nula se desconhecida.
+
+`recovered` conta republicações locais, inclusive quando a consulta remota fica pendente ou falha. Com transferência ou revalidação bem-sucedida, uma recuperação entra em `changed`. A repetição idêntica entra em `unchanged`. `downloaded_bytes` soma os bytes lidos dos corpos de download na execução, inclusive os recebidos em `IncompleteRead.partial` e aqueles de edições rejeitadas. Os bytes da exceção entram uma vez no tráfego e ficam fora do prefixo gravado. O tamanho final está em `original.size`.
+
+`flowwatch coverage` e `GET /coverage` usam `flowwatch.collection.coverage`. Recebem os filtros opcionais `dataset`, `start` e `end` inclusivos. Parâmetros desconhecidos resultam em HTTP 422. A resposta contém `profile`, `checked_at`, `issues` e `rows`. Cada linha representa conjunto e competência. Com filtro temporal, prévia, sincronização e cobertura incluem `requested` e diagnosticam em `issues` uma seleção vazia ou lacunas no intervalo delimitado. Esses diagnósticos são específicos da consulta. A cobertura offline considera apenas o inventário local.
+
+| Campo | Leitura |
+| --- | --- |
+| `dataset`, `month`, `themes`, `scope` | Identificador oficial, competência, vínculos com os temas do portal e escopo integral. |
+| `listed`, `url`, `last_attempt`, `status`, `reason` | Link anunciado, endereço conhecido e última tentativa. Uma carga local sem tentativa remota pode não ter link anunciado. |
+| `last_success` | Instante UTC da última transferência ou revalidação bem-sucedida. Para edição sem execução remota, data de coleta documentada, se disponível. |
+| `original`, `editions`, `active` | Último original sincronizado, histórico sincronizado por hash e edição efetivamente ativa no DuckDB. A revisão ativa pode ser anterior à última tentativa. |
+| `preserved`, `validated`, `indicators` | Presença local do ZIP, publicação analítica no banco e recursos habilitados pela fonte. A presença é uma sondagem, sem recálculo de hash. |
+| `version`, `dados_ate` | Metadados da edição ativa ou, na ausência dela, do original. Desconhecidos ficam nulos. |
+
+A tentativa registra `validated` para carga validada, `preserved` para original sem análise, `unavailable` para ausência de link e `failed` para falha. Um 404 pode coexistir com `validated=true` quando o histórico local continua utilizável. Cada item de `editions` indica a presença do ZIP com `preserved`. Se o ZIP sem interpretador desaparecer, a consulta sinaliza a falta.
+
+O funil habilita `stages`. Para `payment_conversion`, exige-se mês civil fechado e ao menos um par do fluxo `pagamento` com 04a positiva e etapa 10 nas bases PAYMENTS ou PAYMENTS/SECURITY. Chamadas habilitam `volumes` e, se houver registro de `pcm_reports_payments` na rota exata `/payments/v5/consents`, também `payment_calls`. São contagens observadas até a data indicada, inclusive zero. A tabela `indicadores_revisao` guarda a disponibilidade por revisão. Para bases antigas, a leitura consulta o Parquet e a próxima carga integral preenche os metadados. Os indicadores por fonte não garantem cobertura de um par. A consulta `/catalog/coverage` e a rastreabilidade R03 continuam independentes.
+
+`GET /health` soma as contagens declaradas no catálogo. `verify` confere os arquivos ativos do banco integral, seus hashes SHA-256, os dicionários contra os ZIPs e as contagens. Toda publicação integral confere também as partições ativas herdadas. Essa validação não certifica arquivos ainda sem interpretador nem todas as edições inativas.
+
+### Períodos e preservação dos pareceres
+
+`funnel_coverage` informa `month`, `dados_ate` e `closed`. O mês fecha no último dia civil. No perfil legado sem data, `closed=null` preserva os cálculos anteriores. Para funil parcial, a aplicação mantém as contagens e o motivo, suspende a taxa do período incompleto, as variações, ranking, projeções e hipóteses dependentes do fechamento. Na reconciliação, `funil_parcial` precede as demais classificações. A cobertura das chamadas tem `dados_ate` próprio.
+
+A exportação acrescenta ao nome 20 dígitos hexadecimais do SHA-256 do conteúdo JSON e Markdown, incluindo versões e hashes das fontes. Uma nova edição gera outro par de caminhos. Uma repetição idêntica reutiliza os arquivos. Se o conteúdo existente divergir, a exportação para sem substituí-lo.
+
 ## Ingestão e versões do perfil demo
 
 `flowwatch.ingest.load(data_dir, db)` recebe dois caminhos, o diretório de entrada e o arquivo DuckDB. Retorna a lista ordenada de metadados ativos, também acessível com `flowwatch.ingest.sources(con)`. As chaves são `kind`, `mes`, `versao`, `arquivo`, `sha256`, `bytes`, `linhas`, `cobertura`, `cliente_id` e `servidor_id`. Os dois IDs delimitam o recorte de chamadas. O funil integral deixa esses campos nulos no catálogo.
@@ -43,6 +76,8 @@ O SHA256SUMS e a pasta fontes ficam ao lado de entrada. O hash do CSV é distint
 - O funil exige unicidade por versão, mês, fluxo, iniciador, detentor e etapa. Nas chamadas, preservar a multiplicidade evita apagar chamadas válidas com chaves aparentes repetidas. Apenas o perfil `demo` limita as chamadas a um recorte mensal de um par.
 
 ## Análise
+
+Nos dois perfis, a análise e a cobertura usam a mesma seleção de pares de pagamento. Antes da agregação, a consulta exige 04a e 10 nas bases PAYMENTS ou PAYMENTS/SECURITY para o mesmo iniciador, detentor, mês e fluxo. Em seguida, inclui as demais etapas desse par no mês, inclusive 05, 06 e 07 em HYBRID. Registros incompatíveis continuam consultáveis no catálogo e ficam fora das comparações, ranking, residual, cenários e hipóteses. Se o par solicitado não for elegível em um dos meses, a investigação retorna `MissingCoverage`. Com 04a igual a zero, o par elegível permanece nas contagens e a taxa é nula. Com 04a positiva e 10 igual a zero, a taxa é 0%.
 
 `flowwatch.analysis.analyze(con, q)` recebe uma conexão aberta pelo chamador e um objeto `Query(client, server, before, after, cutoff=500)`. O fluxo é pagamento. A aplicação valida UUIDs canônicos, ordem dos meses e corte inteiro positivo.
 

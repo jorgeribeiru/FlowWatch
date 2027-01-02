@@ -8,9 +8,10 @@ import duckdb
 from fastapi import Depends, FastAPI, HTTPException, Query
 from pydantic import BaseModel, ConfigDict, Field
 
+from .collection import coverage
 from .contracts import DEFAULT_DB, MissingCoverage
 from .contracts import Query as Investigation
-from .service import catalog, investigate, verify
+from .service import catalog, health, investigate
 
 
 class Filters(BaseModel):
@@ -20,6 +21,13 @@ class Filters(BaseModel):
     before: str
     after: str
     cutoff: int = Field(default=500, gt=0)
+
+
+class CoverageFilters(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    dataset: str | None = None
+    start: str | None = None
+    end: str | None = None
 
 
 class CatalogFilters(BaseModel):
@@ -39,10 +47,19 @@ def create_app(db: Path | None = None) -> FastAPI:
     unavailable = "Base indisponível ou inválida. Confira a carga com flowwatch verify."
 
     @app.get("/health")
-    def health() -> dict:
+    def check_health() -> dict:
         try:
-            return {"status": "ok", "rows": verify(path)["rows"]}
+            return health(path)
         except (OSError, duckdb.Error, ValueError) as exc:
+            raise HTTPException(503, unavailable) from exc
+
+    @app.get("/coverage")
+    def collection_status(filters: Annotated[CoverageFilters, Query()]) -> dict:
+        try:
+            return coverage(path, **filters.model_dump())
+        except ValueError as exc:
+            raise HTTPException(422, str(exc)) from exc
+        except (OSError, duckdb.Error) as exc:
             raise HTTPException(503, unavailable) from exc
 
     @app.get("/catalog/{resource}")

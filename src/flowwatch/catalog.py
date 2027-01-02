@@ -5,7 +5,8 @@ from uuid import UUID
 
 from duckdb import DuckDBPyConnection
 
-from .analysis import _calendar
+from .analysis import _calendar, funnel_coverage
+from .ingest import sources
 
 RESOURCES = (
     "months",
@@ -92,12 +93,14 @@ def _pair_conditions(filters):
     return [f"{column} = ${key}" for key, column in _PAIR.items() if key in filters]
 
 
-def _reconcile(filters):
+def _reconcile(filters, coverage):
     _, _, first, last = _calendar(filters["start"])
     params = {k: filters[k] for k in _PAIR if k in filters}
     params.update(
         _PAYMENT,
         month=filters["start"],
+        partial=coverage["closed"] is False,
+        until=coverage["dados_ate"],
         first_day=first,
         last_day=last,
         days=(last - first).days + 1,
@@ -125,7 +128,9 @@ def _reconcile(filters):
             FROM daily GROUP BY cliente_id, servidor_id
         )
         SELECT funnel.*, coalesce(dates, 0) AS dias_com_registro, sucessos, falhas, validas,
-               CASE WHEN dates IS NULL THEN 'sem_registro'
+               $until::VARCHAR AS dados_ate,
+               CASE WHEN $partial THEN 'funil_parcial'
+                    WHEN dates IS NULL THEN 'sem_registro'
                     WHEN dates < $days THEN 'parcial'
                     WHEN etapa01 IS NULL OR etapa02 IS NULL THEN 'sem_etapas'
                     WHEN validas=etapa01 AND sucessos=etapa02 THEN 'confere'
@@ -192,7 +197,8 @@ def query_catalog(con: DuckDBPyConnection, resource: str, filters: dict) -> list
     params = {k: v for k, v in filters.items() if v is not None}
     _validate(resource, params)
     if resource == "reconciliation":
-        sql, params = _reconcile(params)
+        [coverage] = funnel_coverage(sources(con), [params["start"]])
+        sql, params = _reconcile(params, coverage)
     else:
         queries = []
         if not _calls_only(resource, params):
