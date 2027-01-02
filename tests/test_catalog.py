@@ -2,12 +2,49 @@
 
 import duckdb
 import pytest
+from test_full import CALL, manifest, package
 
 from flowwatch.catalog import RESOURCES, query_catalog
+from flowwatch.full import load_full
 
 NOVEMBER = {"start": "2026-11", "end": "2026-11"}
 PAYMENTS = "pcm_reports_payments"
 CONSENTS = "/payments/v5/consents"
+
+
+def test_network_follows_revision_and_never_distributes_unknown_calls(tmp_path):
+    db = tmp_path / "balance.duckdb"
+    header = "A CONTA COM AS TELAS, NESTE MÊS\n  grupo de APIs     este arquivo  telas  diferença\n"
+    rows = [
+        CALL[:-1] + "1",
+        CALL[:-1] + "1",
+        CALL.replace(",002,", ",003,").replace("success,,0", "error,client,9"),
+    ]
+    for version, line, status, difference in [
+        (1, "2 1.002 1.000", "confere", 1000),
+        (2, "3 1.003 1.000", "diverge", None),
+        (3, "2 100 20", "diverge", None),
+        (4, "2 2x 0", "sem_referencia", None),
+        (5, "2 2 0", "confere", 0),
+    ]:
+        text = header + "Iniciação de pagamentos  " + line + "\n\n"
+        manifest(tmp_path, package(tmp_path, rows, version=version, summary=text))
+        [source] = load_full(tmp_path, db)
+        with duckdb.connect(db, read_only=True) as con:
+            [balance] = query_catalog(con, "call-balance", {})
+            assert balance["sha256"] == source["sha256"] and balance["versao"] == version
+            assert (balance["status"], balance["sem_par"]) == (status, difference)
+            [client] = query_catalog(con, "pair-clients", {})
+            assert (client["validas"], client["chamadas"], client["contrapartes"]) == (2, 11, 2)
+            servers = query_catalog(con, "pair-servers", {})
+            assert [(s["instituicao_id"], s["validas"]) for s in servers] == [
+                ("002", 2),
+                ("003", 0),
+            ]
+    with duckdb.connect(db) as con:
+        con.sql("UPDATE revisoes_integrais SET dados_ate='2026-10-15' WHERE versao=5")
+        [partial] = query_catalog(con, "call-balance", {})
+        assert partial["status"] == "mes_incompleto" and partial["sem_par"] is None
 
 
 def test_discovery_preserves_roles_and_separates_sources(local_case):
@@ -38,9 +75,16 @@ def test_discovery_preserves_roles_and_separates_sources(local_case):
             }
         ]
         for resource in RESOURCES:
+            if resource == "call-balance":
+                with pytest.raises(ValueError, match="rede"):
+                    query_catalog(con, resource, filters)
+                continue
             assert query_catalog(con, resource, dict(filters, server=q.client)) == []
         assert query_catalog(con, "volumes", {"endpoint": "/' OR true --"}) == []
         assert query_catalog(con, "coverage", {"base": "pcm_reports_security"}) == []
+        [balance] = query_catalog(con, "call-balance", NOVEMBER)
+        assert balance["status"] == "recorte_parcial"
+        assert balance["validas"] == 2 and balance["sem_par"] is balance["validas_rede"] is None
 
 
 def test_stages_and_volumes_keep_zeroes_multiplicity_and_error_classes(local_case):
@@ -130,6 +174,9 @@ def test_reconciliation_distinguishes_missing_zero_and_extra_calls(local_case):
     "resource,filters",
     [
         ("unknown", {}),
+        ("call-balance", {"endpoint": CONSENTS}),
+        ("call-balance", {"flow": "pagamento"}),
+        ("pair-servers", {"flow": "pagamento"}),
         ("months", {"period": "2026-10"}),
         ("months", {"client": "a"}),
         ("coverage", {"start": "2026-13"}),

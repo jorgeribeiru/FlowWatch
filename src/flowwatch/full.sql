@@ -29,6 +29,17 @@ CREATE TABLE IF NOT EXISTS indicadores_revisao (
     PRIMARY KEY (kind, mes, versao, sha256)
 );
 
+CREATE TABLE IF NOT EXISTS referencias_rede (
+    mes VARCHAR NOT NULL,
+    versao INTEGER NOT NULL,
+    sha256 VARCHAR NOT NULL,
+    base VARCHAR NOT NULL,
+    pares BIGINT NOT NULL,
+    rede BIGINT NOT NULL,
+    diferenca BIGINT NOT NULL,
+    PRIMARY KEY (mes, versao, sha256, base)
+);
+
 CREATE OR REPLACE VIEW fontes_ativas AS
 SELECT * EXCLUDE (recebido_em), 'integral' AS cobertura,
        NULL::VARCHAR AS cliente_id, NULL::VARCHAR AS servidor_id

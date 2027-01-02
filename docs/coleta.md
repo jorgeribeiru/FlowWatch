@@ -31,6 +31,14 @@ O cliente aceita apenas HTTPS no domínio oficial, inclusive após redirecioname
 
 ### Restauração e lacunas
 
+Para comparar várias fontes, repita `--dataset` na CLI ou `dataset` em `GET /coverage`. Por exemplo, `flowwatch coverage --dataset funil-de-conversao --dataset chamadas-entre-instituicoes --start 2026-10 --end 2026-11`. Cada item de `gaps` indica um intervalo inclusivo sem registro do conjunto. Sem filtros, o intervalo vai da menor à maior competência do inventário. Informe os limites e os conjuntos explicitamente para incluir uma fonte inteiramente ausente. O filtro de tempo nunca cria URLs de download.
+
+Um conjunto ausente em uma competência do catálogo pode aparecer com `missing_file`. Um conjunto anunciado que ainda não tem link aparece como `unavailable`. Veja também `validated` e `preserved` para saber se há uma fonte local. Os estados `no_records` e `observed` pertencem à investigação de um par, depois que a fonte está disponível. Consulte o [contrato das chamadas e dos consentimentos](chamadas-consentimentos.md).
+
+**Consulta inconclusiva (R09).** Se o portal devolver outra competência, falhar ou apresentar uma página ilegível, consulte `issues` e `inconclusive_months`. Os meses afetados ficam fora das novas lacunas. Uma linha antiga ainda pode aparecer com a última situação conhecida. Confira `last_attempt` antes de interpretar `listed`. Se o próprio índice estiver ilegível, `catalog_unreadable` sinaliza que o intervalo de diagnóstico se limita ao acervo local. Repita a sincronização após a recuperação do portal. A prévia, sozinha, não atualiza o inventário.
+
+No Windows, se a troca atômica do inventário for bloqueada temporariamente, o coletor repete a troca após 50, 150 e 300 ms. Se o bloqueio persistir, a execução termina com erro e a versão anterior permanece legível.
+
 - **Banco restaurado e pasta preservada.** Guarde cópia dos dois antes de intervir. Execute `sync` no conjunto e período afetados. O coletor verifica a maior edição registrada no histórico local, republica o ZIP íntegro quando necessário e preserva origem e data de coleta conhecidas. Uma data ausente no estado antigo fica nula. Confira `recovered`, a versão em `coverage` e o resultado de `verify`. Uma resposta 304, a oferta de uma edição antiga ou a retirada do link não impedem a recuperação local. Se o original falhar na conferência, a última versão válida permanece ativa e `reason` indica o problema.
 - **ZIP ausente.** Confira `editions` por hash e o campo `preserved`. Para edição inativa, procure uma cópia confiável do mesmo ZIP no backup ou kit, confira o SHA-256 com `Get-FileHash` e recomponha a pasta em uma cópia separada da coleção. Compare com o hash registrado antes de repor um arquivo ausente. Para um conjunto sem interpretador, repita `sync` para buscar a edição disponível, que pode ser diferente da perdida. Sem backup nem publicação com o mesmo hash, a recuperação exata fica pendente.
 - **Intervalo ausente.** Compare `sync --preview --dataset funil-de-conversao --start 2026-10 --end 2026-11` com `coverage` usando os mesmos filtros. Verifique `requested` e `issues`. A CLI de sincronização retorna 2 se houver lacunas diagnosticadas. Uma linha com `listed=false` e `validated=true` pode continuar consultável a partir do histórico local. Um intervalo vazio não permite concluir que o volume foi zero.
@@ -39,6 +47,21 @@ O cliente aceita apenas HTTPS no domínio oficial, inclusive após redirecioname
 Para testar em outro banco passe o mesmo `--db` à prévia, à sincronização e a `coverage`. Para a API, defina `FLOWWATCH_DB` com o caminho absoluto. O diretório `<banco>.files/coleta/` guarda estado, tentativas parciais, originais ainda sem interpretação e quarentena de pré-validação. As fontes suportadas usam também a estrutura Bronze/Silver. Mantenha banco e pasta juntos. O sistema libera o bloqueio por banco ao encerrar o processo. O DuckDB pode recusar a escrita se outro processo mantiver uma consulta aberta. Nesse caso repita após a leitura.
 
 Se o portal voltar a oferecer uma versão intermediária, confira o hash em `editions` e a data em `collected`. A tentativa atualiza `last_attempt` e, em caso de sucesso, `last_success`. Um ZIP divergente fica em quarentena e uma próxima versão legítima pode ser recebida normalmente. Se a mensagem indicar conflito no próprio histórico, preserve o inventário e ambas as cópias. Compare com o manifesto ou um backup confiável em ambiente separado antes de restaurar a coleção.
+
+### Competência incompatível em acervo anterior à R08
+
+1. Suspenda as escritas nesse acervo e preserve uma cópia do banco, se existir, e de toda a pasta `<banco>.files`. A atualização não remove edições antigas. A verificação `verify` cobre as partições analíticas ativas e não certifica ZIPs apenas preservados.
+2. Rode `uv run --locked flowwatch coverage --db $banco --dataset chamadas-de-apis --dataset consentimentos`. Para cada hash em `editions`, localize `path` sob `<banco>.files`, confira o SHA-256 com `Get-FileHash` e leia o LEIA-ME dentro do ZIP. Compare o campo explícito `Mês de referência` com `month` da linha. Examine todas as versões, inclusive inativas. Em inventários antigos, `reference_month` pode faltar mesmo quando o dicionário contém o campo. Uma data em outra competência, por si só, não comprova erro.
+3. Se houver contradição, registre conjunto, competência, versão, hash e motivo. Mantenha o acervo original intacto. Para recuperar, use uma cópia íntegra anterior à entrada incompatível ou um caminho novo para banco e inventário. Reponha as partições analíticas pelo manifesto confiável, se aplicável. Em seguida, use a prévia e a sincronização no destino separado. Por exemplo, para a edição de outubro de chamadas, escolha um caminho ainda livre em `$destino`.
+
+```powershell
+$filtros = @('--db', $destino, '--dataset', 'chamadas-de-apis', '--start', '2026-10', '--end', '2026-10')
+uv run --locked flowwatch sync @filtros --preview
+uv run --locked flowwatch sync @filtros
+uv run --locked flowwatch coverage @filtros
+```
+
+Confira a edição aceita, o dicionário, o hash, a data de coleta e a repetição sem duplicação. Antes de trocar de acervo, compare também as outras competências e revisões com o backup. Um banco novo registra a nova coleta. Para manter a data histórica, é preciso recuperar o inventário íntegro correspondente. Se faltar uma edição necessária e o portal não a oferecer, mantenha a recuperação pendente e as cópias preservadas.
 
 ### Conferência única de acervo anterior à R06
 

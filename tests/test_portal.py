@@ -46,5 +46,5 @@ def test_empty_changed_and_external_links_are_not_downloads():
 def test_wrong_selected_month_is_not_substituted():
     page = '<select name="mes"><option value="2027-01" selected></option><option value="2026-12"></option></select><li data-conjunto="x"></li>'
     report = discover(Site({HOME: page, HOME + "?mes=2026-12": page}))
-    assert report["issues"] and report["items"][0]["url"] is None
-    assert report["items"][0]["month"] == "2026-12"
+    assert report["issues"] and report["inconclusive_months"] == ["2026-12"]
+    assert [r["month"] for r in report["items"]] == ["2027-01"]

@@ -37,7 +37,11 @@ def _parser():
     ]:
         sub = commands.add_parser(name, help=description)
         sub.add_argument("--db", type=Path, default=DATABASES["integral"])
-        sub.add_argument("--dataset", help="Identificador oficial do conjunto")
+        sub.add_argument(
+            "--dataset",
+            action="append",
+            help="Identificador oficial. Repita para combinar conjuntos",
+        )
         sub.add_argument("--start", metavar="AAAA-MM")
         sub.add_argument("--end", metavar="AAAA-MM")
         if name == "sync":

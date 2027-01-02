@@ -7,6 +7,9 @@ from duckdb import DuckDBPyConnection
 
 from .analysis import _calendar, funnel_coverage
 from .ingest import sources
+from .network import call_balance
+
+_ROLES = {"pair-clients": ("cliente", "servidor"), "pair-servers": ("servidor", "cliente")}
 
 RESOURCES = (
     "months",
@@ -16,6 +19,8 @@ RESOURCES = (
     "coverage",
     "stages",
     "volumes",
+    *_ROLES,
+    "call-balance",
     "reconciliation",
 )
 _FLOWS = {"pagamento", "vinculo-de-conta", "pagamentos-automaticos", "compartilhamento-de-dados"}
@@ -56,6 +61,10 @@ def _validate(resource: str, filters: dict) -> None:
                 raise ValueError("Mês inválido. Use AAAA-MM.") from exc
     if "start" in filters and "end" in filters and filters["start"] > filters["end"]:
         raise ValueError("Período invertido.")
+    if resource == "call-balance" and filters.keys() - {"start", "end", "base"}:
+        raise ValueError(
+            "O total da rede só admite período e base, sem atribuição a pares ou rotas."
+        )
     if resource == "reconciliation":
         if "start" not in filters or filters["start"] != filters.get("end"):
             raise ValueError("A reconciliação exige start e end no mesmo mês.")
@@ -77,7 +86,11 @@ def _funnel_only(resource, filters):
 
 
 def _calls_only(resource, filters):
-    return resource in ("routes", "volumes") or "base" in filters or "endpoint" in filters
+    return (
+        resource in (*_ROLES, "call-balance", "routes", "volumes")
+        or "base" in filters
+        or "endpoint" in filters
+    )
 
 
 # Os mesmos desfechos alimentam a consulta mensal e a coorte. Um erro de classe
@@ -168,8 +181,19 @@ def _aggregate(resource, kind, filters):
     if resource == "stages":
         return f"""SELECT mes, fluxo, etapa, sum(requisicoes) AS requisicoes, count(*) AS linhas
                    {source} GROUP BY ALL"""
-    if resource == "volumes":
-        return f"""SELECT {month} AS mes, base, endpoint, sum(chamadas) AS chamadas, {_COUNTS},
+    if resource == "call-balance":
+        return f"""SELECT {month} AS mes, base, count(*) AS linhas,
+                          sum(CASE WHEN desfecho='success' OR (desfecho='error' AND classe_de_erro='server')
+                              THEN chamadas ELSE 0 END) AS validas
+                   {source} GROUP BY ALL"""
+    if resource == "volumes" or resource in _ROLES:
+        dimensions = "endpoint"
+        if resource in _ROLES:
+            role, other = _ROLES[resource]
+            dimensions = f"""'{role}' AS papel, {role}_id AS instituicao_id,
+                min({role}) AS nome, count(DISTINCT {other}_id) AS contrapartes,
+                count(DISTINCT data) AS dias_observados, versao"""
+        return f"""SELECT {month} AS mes, base, {dimensions}, sum(chamadas) AS chamadas, {_COUNTS},
                    sum(CASE WHEN desfecho='error' AND classe_de_erro='client'
                        THEN chamadas ELSE 0 END) AS erros_cliente,
                    sucessos + falhas AS validas, count(*) AS linhas
@@ -208,4 +232,17 @@ def query_catalog(con: DuckDBPyConnection, resource: str, filters: dict) -> list
         sql = " UNION ALL ".join(queries) + " ORDER BY ALL"
     result = con.execute(sql, params)
     fields = [column[0] for column in result.description]
-    return [dict(zip(fields, row, strict=True)) for row in result.fetchall()]
+    rows = [dict(zip(fields, row, strict=True)) for row in result.fetchall()]
+    if resource == "call-balance":
+        return call_balance(con, rows, params)
+    if resource in _ROLES:
+        editions = {s["mes"]: s for s in sources(con) if s["kind"] == "chamadas"}
+        for row in rows:
+            source = editions[row["mes"]]
+            row.update(
+                arquivo=source["arquivo"],
+                sha256=source["sha256"],
+                dados_ate=source.get("dados_ate"),
+                cobertura=source["cobertura"],
+            )
+    return rows
