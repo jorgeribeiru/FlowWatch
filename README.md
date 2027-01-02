@@ -35,6 +35,18 @@ uv run --locked flowwatch coverage @familia
 
 Repita `sync` após interrupções. Para reconsultar também URLs oficiais conhecidas que saíram do catálogo, inclua `--recheck-known` na prévia e na execução. Uma pendência ou um 404 preserva a edição local aprovada. O código de saída 0 inclui meses ainda sem publicação. O código 2 com resultado JSON indica falha parcial ou de descoberta, detalhada em `issues` ou `rows`. O código 1 indica erro da operação. O Agendador do Windows pode executar [scripts/sync.ps1](scripts/sync.ps1) diariamente. Consulte o [guia de operação](docs/coleta.md) para ativar, verificar e desativar o agendamento.
 
+### Verificar se há dados de reporte
+
+Consulte a [matriz dos 15 conjuntos e o caso de 03/11/2026](docs/reporte-qualidade.md). Para verificar meses fora do seletor, repita `--check-month` na prévia e na sincronização. A opção amplia a descoberta. Para limitar os arquivos, use `--start` e `--end`.
+
+```powershell
+uv run --locked flowwatch sync --preview --check-month 2026-11
+uv run --locked flowwatch sync --check-month 2026-11
+uv run --locked flowwatch coverage --dataset reporte-diario --dataset reporte-nota --dataset mqd --start 2026-11 --end 2026-11
+```
+
+Confira `inconclusive_months` e `issues` antes de interpretar `gaps`. Se o portal devolver outro mês, a consulta é inconclusiva. O kit integral permite analisar as falhas por dia e o saldo de chamadas sem par. Os prazos de envio e as obrigações por família exigem fontes próprias.
+
 ## Instalação e demonstração integral
 
 Use [uv](https://docs.astral.sh/uv/) e Python 3.12. O uv instala o interpretador e as dependências se necessário. Depois da instalação, as análises são locais, sem credenciais ou acesso ao portal.

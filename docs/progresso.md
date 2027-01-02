@@ -1,11 +1,28 @@
 # Sprint 02
 
-Base `origin/main` em `6b48940`. [PR #4 integrado](https://github.com/jorgeribeiru/FlowWatch/pull/4) com os dez commits sobre `4930253`. A árvore `88f9165c` é idêntica à de `28f86b0`. [CI pós-merge aprovada](https://github.com/jorgeribeiru/FlowWatch/actions/runs/53237501307) com 183 testes rápidos. Branch atual `feat/s02-resiliencia-apis`. Plano atualizado em `../FlowWatch_Kit_Sprint_02/FlowWatch_Sprint_02.md`.
+Base `origin/main` em `d0427e7`. [PR #5 integrado](https://github.com/jorgeribeiru/FlowWatch/pull/5) com os oito commits sobre `6b48940`. A árvore `d366157b` é idêntica à de `425ae7c`. [CI pós-merge aprovada](https://github.com/jorgeribeiru/FlowWatch/actions/runs/53241821328) com 208 testes rápidos. Branch atual `feat/s02-reporte-qualidade`. Plano em `../FlowWatch_Kit_Sprint_02/FlowWatch_Sprint_02.md`.
 
 - Bloco A aprovado e integrado no [PR #2](https://github.com/jorgeribeiru/FlowWatch/pull/2) em `cc420c2`. [CI pós-merge aprovada](https://github.com/jorgeribeiru/FlowWatch/actions/runs/53212584639).
 - Bloco B aprovado e integrado no [PR #3](https://github.com/jorgeribeiru/FlowWatch/pull/3) em `4930253` com os 19 commits e a mesma árvore de `d58bf3f`. [CI pós-merge aprovada](https://github.com/jorgeribeiru/FlowWatch/actions/runs/53220441695).
-- Bloco C em andamento. Primeira família e R08/R09 aprovadas e integradas. Segunda família em revisão. A análise institucional das duas famílias depende das edições oficiais. Aguardar revisão conjunta antes da terceira família.
+- Bloco C em revisão final. Primeira família e R08/R09 integradas no [PR #4](https://github.com/jorgeribeiru/FlowWatch/pull/4) em `6b48940`, com [CI aprovada](https://github.com/jorgeribeiru/FlowWatch/actions/runs/53237501307). Segunda família e R10–R12 integradas no PR #5. Terceira família pronta para revisão conjunta. As 13 fontes sem edição validada continuam com pendências de publicação e dicionário.
 - **F02.14 pendente, última etapa obrigatória da Sprint 02.** Somente após a revisão conjunta dos blocos A, B e C, com entregas reunidas e lacunas documentadas. D1 fará inventário em leitura. D2 aplicará apenas a limpeza aprovada em conjunto, em branch separada, com testes dos dois perfis e possibilidade de reversão. Encerrar antes da F03.2.
+
+## F02.13 · Terceira família · 02/01/2027
+
+| Marco | Evidência |
+| --- | --- |
+| `561f383` | Consulta explícita de competências históricas pelo formulário. Troca de mês fica inconclusiva e a recuperação tem teste próprio. |
+| `e71824c` | Metodologia, próxima ação e controle de versões de reporte diário, nota PCM e MQD. Ensaios de corrupção, conflito, acervo legado, repetição e paridade de cobertura. |
+| `0613f2c` | Controles sintéticos de prazos, nota publicada e obrigações por entidade. Atingiram 95/100, 99/100 e 19/20 nos três exemplos de limite. |
+| `12a5597` | Controle com o kit integral. Nenhum dos três conjuntos de reporte é suprido pelas chamadas com par ou pelo saldo da rede. |
+
+**Portal.** Duas sincronizações após prévia com 122.689.228.800 bytes livres. Às 00h29min56s e 00h29min59s de Brasília, 15 conjuntos de janeiro em curso, 64 vínculos com temas, 15 pendências e zero bytes de ZIP. Tempos de 3,519 s e 3,463 s. Código 2 pelas três consultas históricas inconclusivas de outubro a dezembro, sem falha de transferência. Em prévia separada, as quatro origens conhecidas dos kits responderam HTTP 404 à sondagem. Serviço, CLI e API coincidiram nas 19 linhas de cobertura, nas três de reporte e no diagnóstico de novembro. Consulte a [matriz, os critérios e os comandos](reporte-qualidade.md).
+
+**Kits.** Perfil parcial com 128.097 registros e integral com 5.101.906. Zero diferenças na comparação por posição das colunas originais com as quatro referências Parquet. Os hashes de Markdown e JSON normalizado dos quatro pareceres permaneceram iguais aos da base integrada. BTG → Nu manteve −6,55 p.p. e BTG → Itaú, +8,83 p.p. Os oito saldos de rede conferem. Em novembro, 69.388.786 válidas sem par. Em 03/11, 16.060 falhas entre 62.960 válidas com Banco do Brasil como servidor na rota de consentimentos de pagamentos. Faltam observações de reporte para avaliar atrasos.
+
+**Validação.** Ambiente sincronizado com lock, Ruff e formatação aprovados. Passaram 225 rápidos, 15 testes do kit 01 e 14 do kit 02, totalizando 254 sem pulos. Passaram também os 41 controles externos das duas revisões do Bloco B e dos PRs #4 e #5. A suíte permanente inclui R01 a R12. A CI remota executa apenas os rápidos.
+
+**Retomada.** Aguardar revisão conjunta da última família. Repetir a prévia quando houver publicação. Continua pendente de avaliação a conferência de alterações manuais em `referencias_rede`. Após aprovação e integração, o próximo passo será F02.14 D1, somente leitura.
 
 ## Revisão do [PR #5](https://github.com/jorgeribeiru/FlowWatch/pull/5) · 02/01/2027
 

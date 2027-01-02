@@ -99,6 +99,16 @@ A CLI e a API acrescentam `periods` à resposta desse recurso. Para cada mês no
 
 **R12.** Na cobertura de coleta das oito fontes, `methodology` descreve a janela esperada, o nível da medida, a unidade, a agregação e o limite de comparação com pares. As notas mensais distinguem servidor, nível e entidade, ou instituição. Os níveis de tempo de resposta aparecem em `levels`. Os mesmos metadados são fornecidos com o ZIP pendente. `next_step` orienta a retomada. A [modelagem de resiliência](resiliencia.md) registra a distinção entre metodologia e observações validadas.
 
+## F02.13 · Reporte e qualidade
+
+`discover(http, check_months=())` e `sync(db, check_months=())` aceitam competências explícitas adicionais, correspondentes a `--check-month` em `sync`. Quando o portal devolve outra competência, a solicitada entra em `inconclusive_months`. As competências anunciadas continuam em `months`. A ausência de uma partição no kit pode ser diagnosticada localmente sem consultar o portal. Uma resposta histórica inconclusiva interrompe as lacunas conforme R09 e preserva a fonte local.
+
+Em `coverage`, as linhas de `reporte-diario`, `reporte-nota` e `mqd` incluem `methodology` e `next_step` mesmo quando falta o ZIP. A metodologia descreve a janela civil esperada, a fonte pública e o grão conceitual. Os limites de taxas são frações. `next_day_08` significa até as 8h do dia seguinte. `seven_days` significa até sete dias da chamada. As notas são institucionais. `partial=null` indica ausência de data verificável. `version_checked` registra a inspeção do original para o controle de versões, inclusive na migração de acervos anteriores. Uma versão desconhecida continua nula.
+
+Os controles de `flowwatch.reporting` operam somente sobre entradas conceituais já compatibilizadas. `participation_rate` soma contagens disjuntas por prazo. `pcm_context` separa nota e status publicados da conferência local das duas taxas da instituição inteira. `obligation_rate` recebe um mapa completo de obrigações por dia e família de uma única entidade, ou `None` quando faltam dados. Um mapa vazio só é válido com ausência de obrigações comprovada. O filtro de famílias não multiplica chaves. Taxas indefinidas e avaliações sem base ficam nulas.
+
+Esses controles são exercitados com simulações e permanecem fora dos indicadores publicados. Ainda faltam ZIPs e dicionários para validar os campos e a cobertura. Veja as [regras de agregação, de comparação e de retomada](reporte-qualidade.md).
+
 ## Ingestão e versões do perfil demo
 
 `flowwatch.ingest.load(data_dir, db)` recebe dois caminhos, o diretório de entrada e o arquivo DuckDB. Retorna a lista ordenada de metadados ativos, também acessível com `flowwatch.ingest.sources(con)`. As chaves são `kind`, `mes`, `versao`, `arquivo`, `sha256`, `bytes`, `linhas`, `cobertura`, `cliente_id` e `servidor_id`. Os dois IDs delimitam o recorte de chamadas. O funil integral deixa esses campos nulos no catálogo.
