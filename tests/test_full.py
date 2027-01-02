@@ -80,6 +80,30 @@ def test_rollback_quarantine_retry_and_older_revision(tmp_path):
         assert con.execute("SELECT count(*) FROM revisoes_integrais").fetchone() == (2,)
 
 
+def test_reimport_rebuilds_legacy_metadata_without_replacing_revision(tmp_path):
+    db = tmp_path / "legacy.duckdb"
+    summary = (
+        "A CONTA COM AS TELAS, NESTE MÊS\n"
+        "grupo de APIs  este arquivo  telas  diferença\n"
+        "Iniciação de pagamentos  2 5 3\n\n"
+    )
+    call = CALL.replace("/rota", "/payments/v5/consents")[:-1] + "2"
+    manifest(tmp_path, package(tmp_path, [call], summary=summary))
+    [source] = load_full(tmp_path, db, collected_at="2026-11-04")
+    with duckdb.connect(db) as con:
+        con.execute("DROP TABLE indicadores_revisao")
+        con.execute("DROP TABLE referencias_rede")
+    assert load_full(tmp_path, db, collected_at="2026-12-01") == [source]
+    with duckdb.connect(db, read_only=True) as con:
+        assert con.sql("SELECT count(*) FROM revisoes_integrais").fetchone() == (1,)
+        assert con.sql("SELECT sha256, pagamento FROM indicadores_revisao").fetchall() == [
+            (source["sha256"], True)
+        ]
+        assert con.sql(
+            "SELECT sha256, pares, rede, diferenca FROM referencias_rede"
+        ).fetchall() == [(source["sha256"], 2, 5, 3)]
+
+
 @pytest.mark.parametrize(
     "bad",
     [
