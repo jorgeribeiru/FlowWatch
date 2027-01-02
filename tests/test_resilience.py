@@ -7,8 +7,8 @@ from zipfile import ZipFile
 
 import httpx
 import pytest
-from test_collection import Portal
-from test_full import CALL, CALLS, package
+from support.archives import CALL, CALLS, package, synthetic
+from support.portal import Portal
 
 from flowwatch.api import create_app
 from flowwatch.cli import main
@@ -23,19 +23,6 @@ SCORES = (
     "sobrecarga-nota",
     "nota-de-resiliencia",
 )
-
-
-def synthetic(version, month="2026-10", day=31, methods=()):
-    stream = BytesIO()
-    with ZipFile(stream, "w") as z:
-        z.writestr(
-            "LEIA-ME.txt",
-            f"Mês de referência: {month} (31 dias)\nVersão do arquivo: {version}\n"
-            f"Dados até: {month}-{day}\nArquivo gerado em 2026-11-03T12:00:00Z\n"
-            "Apuração do mês 2026-11-02T00:00:00Z\n",
-        )
-        z.writestr("exemplo.txt", "\n".join(f"{method} /rota" for method in methods))
-    return stream.getvalue(), None
 
 
 def legacy_inventory(db):
