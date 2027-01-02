@@ -9,14 +9,14 @@ _DAILY = {
     "tempo-de-resposta-diario": ("p95", "ms", "volume_weighted_p95_sla_ratio"),
     "sobrecarga-diaria": ("http_529", "percent", "ratio_of_sums"),
 }
-_SCORES = {
-    "disponibilidade-nota-do-mes",
-    "disponibilidade-nota-de-90-dias",
-    "tempo-de-resposta-nota",
-    "sobrecarga-nota",
-    "nota-de-resiliencia",
+_SCORE_SCOPE = {
+    "disponibilidade-nota-do-mes": "server",
+    "disponibilidade-nota-de-90-dias": "server",
+    "sobrecarga-nota": "server",
+    "tempo-de-resposta-nota": "entity_level",
+    "nota-de-resiliencia": "institution",
 }
-RESILIENCE = _DAILY.keys() | _SCORES
+RESILIENCE = _DAILY.keys() | _SCORE_SCOPE.keys()
 
 
 def methodology(dataset, month, until):
@@ -24,14 +24,20 @@ def methodology(dataset, month, until):
     first, last, _, _ = _calendar(month)
     if dataset == "disponibilidade-nota-de-90-dias":
         first = last - timedelta(days=89)
+    details = {}
     if dataset in _DAILY:
         measure, unit, aggregation = _DAILY[dataset]
         grain = ["day", "server", "endpoint", "method"]
         comparison = "no_method_mapping"
     else:
         measure, unit, aggregation = "score", "points_0_10", "official_score"
-        grain = ["month", "institution"]
-        comparison = "institution_only"
+        scope = _SCORE_SCOPE[dataset]
+        comparison = f"{scope}_only"
+        if scope == "entity_level":
+            grain = ["month", "level", "entity"]
+            details["levels"] = ["institution", "conglomerate", "chair"]
+        else:
+            grain = ["month", scope]
     return dict(
         grain=grain,
         measure=measure,
@@ -41,6 +47,7 @@ def methodology(dataset, month, until):
         window_end=last.isoformat(),
         partial=until < last.isoformat() if until else None,
         pair_comparison=comparison,
+        **details,
     )
 
 

@@ -195,7 +195,8 @@ def test_service_original_history_and_windows(tmp_path, name):
     if name in DAILY:
         assert "method" in method["grain"] and method["pair_comparison"] == "no_method_mapping"
     else:
-        assert method["grain"] == ["month", "institution"] and method["unit"] == "points_0_10"
+        assert method["unit"] == "points_0_10"
+        check_score(name, method)
     assert sync(db, http=portal)["unchanged"] == 1
     [saved] = coverage(db)["rows"]
     assert len(saved["editions"]) == 2 and saved["version"] == 2
@@ -237,6 +238,18 @@ def test_previously_preserved_archive_reprocessed_when_interpreter_available(tmp
     assert sync(db, http=portal)["recovered"] == 0
 
 
+def check_score(name, method):
+    if name == "tempo-de-resposta-nota":
+        assert method["grain"] == ["month", "level", "entity"]
+        assert method["levels"] == ["institution", "conglomerate", "chair"]
+        assert method["pair_comparison"] == "entity_level_only"
+    else:
+        role = "institution" if name == "nota-de-resiliencia" else "server"
+        assert method["grain"] == ["month", role]
+        assert method["pair_comparison"] == f"{role}_only"
+        assert "levels" not in method
+
+
 @pytest.mark.anyio
 async def test_coverage_of_eight_pending_sources_and_failed_rediscovery(tmp_path, capsys):
     class Site:
@@ -249,9 +262,14 @@ async def test_coverage_of_eight_pending_sources_and_failed_rediscovery(tmp_path
     db = tmp_path / "pending.duckdb"
     pending = sync(db, http=Site())
     assert pending["pending"] == 8 and not pending["gaps"]
+    assert pending["rows"] == coverage(db)["rows"]
     for row in pending["rows"]:
         assert row["status"] == "unavailable" and row["last_attempt"]
         assert row["methodology"]["partial"] is None and "publicar" in row["next_step"]
+        if row["dataset"] in SCORES:
+            check_score(row["dataset"], row["methodology"])
+        else:
+            assert row["methodology"]["grain"] == ["day", "server", "endpoint", "method"]
     empty = Portal(tmp_path)
     empty.files.clear()
     failed = sync(db, http=empty)
