@@ -25,7 +25,7 @@ Base `origin/main` em `4930253`. [PR #3 integrado](https://github.com/jorgeribei
 | 2026-10 | 59.458.999.501 | 59.537.744.256 | 78.744.755 | 5.846.912 |
 | 2026-11 | 58.427.130.501 | 58.496.519.287 | 69.388.786 | 6.329.980 |
 
-**Validação local.** Ruff e formatação aprovados em 42 arquivos Python. A suíte passou nos 200 testes em 195,02 s, sem pulos. Foram 174 rápidos, 14 com o kit 01 e 12 com o kit 02. As duas suítes externas anteriores também passaram, com oito e sete casos respectivamente. A regressão real da cobertura levou 12,30 s e a recuperação offline com os quatro originais levou 36,06 s. BTG → Nu manteve −6,55 p.p. e BTG → Itaú, +8,83 p.p.
+**Validação local.** Ruff aprovado. A verificação final de formatação incluiu 43 arquivos, entre código e documentação. A suíte passou nos 200 testes em 195,02 s, sem pulos. Foram 174 rápidos, 14 com o kit 01 e 12 com o kit 02. As duas suítes externas anteriores também passaram, com oito e sete casos respectivamente. A regressão real da cobertura levou 12,30 s e a recuperação offline com os quatro originais levou 36,06 s. BTG → Nu manteve −6,55 p.p. e BTG → Itaú, +8,83 p.p.
 
 **Retomada.** Repetir a prévia com os dois identificadores, conferir espaço e sincronizar. Validar os dicionários antes de modelar os campos físicos, comparar as chamadas por papel e reconciliar estoques na data de referência. Depois da revisão, a próxima família prevista trata disponibilidade e tempo de resposta por rota, sobrecarga e notas de resiliência. Não combinar percentis diários por média.
 
