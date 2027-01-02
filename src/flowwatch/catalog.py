@@ -19,6 +19,7 @@ RESOURCES = (
     "coverage",
     "stages",
     "volumes",
+    "daily-failures",
     *_ROLES,
     "call-balance",
     "reconciliation",
@@ -87,7 +88,7 @@ def _funnel_only(resource, filters):
 
 def _calls_only(resource, filters):
     return (
-        resource in (*_ROLES, "call-balance", "routes", "volumes")
+        resource in (*_ROLES, "call-balance", "daily-failures", "routes", "volumes")
         or "base" in filters
         or "endpoint" in filters
     )
@@ -157,7 +158,10 @@ def _reconcile(filters, coverage):
 
 def _aggregate(resource, kind, filters):
     funnel = kind == "funil"
-    where = _pair_conditions(filters)
+    # O servidor restringe apenas a saída. O denominador diário inclui os
+    # demais servidores da rota, respeitando o cliente quando selecionado.
+    daily = resource == "daily-failures"
+    where = _pair_conditions(filters.keys() - {"server"} if daily else filters)
     month = "mes" if funnel else "strftime(data, '%Y-%m')"
     for key, op in (("start", ">="), ("end", "<=")):
         if key in filters:
@@ -186,6 +190,30 @@ def _aggregate(resource, kind, filters):
                           sum(CASE WHEN desfecho='success' OR (desfecho='error' AND classe_de_erro='server')
                               THEN chamadas ELSE 0 END) AS validas
                    {source} GROUP BY ALL"""
+    if daily:
+        server = "WHERE servidor_id = $server" if "server" in filters else ""
+        return f"""
+            WITH diarios AS (
+                SELECT {month} AS mes, data::VARCHAR AS data, base, endpoint, servidor_id,
+                       min(servidor) AS servidor, versao, {_COUNTS},
+                       sucessos + falhas AS validas,
+                       sum(chamadas) - validas AS erros_cliente,
+                       count(DISTINCT cliente_id) AS clientes_observados,
+                       count(DISTINCT cliente_id) FILTER (
+                           desfecho='error' AND classe_de_erro='server' AND chamadas > 0
+                       ) AS clientes_com_falhas
+                {source}
+                GROUP BY ALL
+            ), totais AS (
+                SELECT *, sum(falhas) OVER (PARTITION BY data, base, endpoint) AS falhas_dia,
+                       sum(falhas) OVER (PARTITION BY mes, base, endpoint) AS falhas_mes
+                FROM diarios
+            )
+            SELECT *, falhas / nullif(validas, 0) AS taxa_falhas,
+                   falhas / nullif(falhas_dia, 0) AS participacao_dia,
+                   falhas_dia / nullif(falhas_mes, 0) AS peso_dia_no_mes
+            FROM totais {server}
+        """
     if resource == "volumes" or resource in _ROLES:
         dimensions = "endpoint"
         if resource in _ROLES:
@@ -216,6 +244,12 @@ def _aggregate(resource, kind, filters):
     """
 
 
+def calls_closed(source):
+    """A edição de chamadas cobre o último dia civil da competência?"""
+    until = source.get("dados_ate")
+    return until == _calendar(source["mes"])[1].isoformat() if until else None
+
+
 def query_catalog(con: DuckDBPyConnection, resource: str, filters: dict) -> list[dict]:
     """Agrupar fatos separadamente. Somente a reconciliação combina as duas fontes."""
     params = {k: v for k, v in filters.items() if v is not None}
@@ -235,8 +269,13 @@ def query_catalog(con: DuckDBPyConnection, resource: str, filters: dict) -> list
     rows = [dict(zip(fields, row, strict=True)) for row in result.fetchall()]
     if resource == "call-balance":
         return call_balance(con, rows, params)
-    if resource in _ROLES:
+    if resource in _ROLES or resource == "daily-failures":
         editions = {s["mes"]: s for s in sources(con) if s["kind"] == "chamadas"}
+        closed = (
+            {month: calls_closed(s) for month, s in editions.items()}
+            if resource == "daily-failures"
+            else {}
+        )
         for row in rows:
             source = editions[row["mes"]]
             row.update(
@@ -245,4 +284,11 @@ def query_catalog(con: DuckDBPyConnection, resource: str, filters: dict) -> list
                 dados_ate=source.get("dados_ate"),
                 cobertura=source["cobertura"],
             )
+            if resource == "daily-failures":
+                row["mes_fechado"] = closed[row["mes"]]
+                row["origem"] = source.get("origem")
+                if row["cobertura"] != "integral":
+                    row.update(falhas_dia=None, participacao_dia=None)
+                if not row["mes_fechado"] or row["cobertura"] != "integral":
+                    row.update(falhas_mes=None, peso_dia_no_mes=None)
     return rows

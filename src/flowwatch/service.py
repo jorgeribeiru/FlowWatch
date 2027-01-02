@@ -8,7 +8,7 @@ from pathlib import Path
 import duckdb
 
 from .analysis import analyze
-from .catalog import query_catalog
+from .catalog import calls_closed, query_catalog
 from .contracts import Query, validate
 from .evidence import evidence, narrative
 from .full import verify_artifacts
@@ -26,12 +26,55 @@ def catalog(db: Path, resource: str, filters: dict) -> dict:
     """Anexa o escopo efetivo até para consultas sem observações."""
     params = {k: v for k, v in filters.items() if v is not None}
     with connect(db) as con:
-        return {
+        result = {
             "profile": profile(con),
             "resource": resource,
             "filters": params,
             "rows": query_catalog(con, resource, params),
         }
+        if resource == "daily-failures":
+            result["periods"] = _daily_periods(sources(con), params, result["rows"])
+        return result
+
+
+def _daily_periods(active, filters, rows):
+    """Distinguir fonte ausente de recorte sem observações, mesmo sem linhas."""
+    files = {s["mes"]: s for s in active if s["kind"] == "chamadas"}
+    bounds = [*files, *(filters[k] for k in ("start", "end") if k in filters)]
+    if not bounds:
+        return []
+    first = filters.get("start", min(bounds))
+    last = filters.get("end", max(bounds))
+    observed = {row["mes"] for row in rows}
+    result = []
+    year, month = map(int, first.split("-"))
+    while (label := f"{year:04d}-{month:02d}") <= last:
+        source = files.get(label)
+        if not source:
+            status = "missing_file"
+        elif source["cobertura"] != "integral" and any(
+            filters[k] != source[field]
+            for k, field in (("client", "cliente_id"), ("server", "servidor_id"))
+            if k in filters
+        ):
+            status = "out_of_scope"
+        else:
+            status = "observed" if label in observed else "no_records"
+        result.append(
+            dict(
+                month=label,
+                status=status,
+                dados_ate=source.get("dados_ate") if source else None,
+                closed=calls_closed(source) if source else None,
+                scope=source["cobertura"] if source else None,
+                sha256=source["sha256"] if source else None,
+                version=source["versao"] if source else None,
+            )
+        )
+        if label == last:
+            break
+        year, month = year + month // 12, month % 12 + 1
+    return result
 
 
 def health(db: Path) -> dict:
