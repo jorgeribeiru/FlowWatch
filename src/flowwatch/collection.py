@@ -410,6 +410,17 @@ def _publish(path, db, item, digest, history, *, recovery=None):
             dictionary = archive.read("LEIA-ME.txt")
             dictionary_hash = hashlib.sha256(dictionary).hexdigest()
             text = dictionary.decode("utf-8-sig", errors="replace")
+    # A janela de apuração pode atravessar meses. Só o campo explícito
+    # identifica a competência, mesmo quando "Dados até" está ausente.
+    references = re.findall(
+        rf"(?im)^[ \t]*M[eê]s de refer[eê]ncia(?:[ \t]*:[ \t]*|[ \t]+)({MONTH})(?=\s|\(|$)",
+        text,
+    )
+    for reference in references:
+        if reference != item["month"]:
+            raise ValueError(
+                f"Mês de referência {reference} no LEIA-ME diverge do anunciado {item['month']}"
+            )
     version = re.search(r"(?m)^\s*Versão do arquivo\s+(\d+)", text)
     until = re.search(r"(?m)^\s*Dados até\s+(\d{4}-\d{2}-\d{2})", text)
     number = int(version[1]) if version else None
@@ -428,6 +439,7 @@ def _publish(path, db, item, digest, history, *, recovery=None):
         **base,
         path=relative,
         version=number,
+        reference_month=references[0] if references else None,
         dados_ate=until[1] if until else None,
         dictionary_sha256=dictionary_hash,
         collected=known.get("collected") if known else _now()[:10],
