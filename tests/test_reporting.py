@@ -5,8 +5,8 @@ import json
 
 import httpx
 import pytest
-from test_collection import Portal
-from test_resilience import synthetic
+from support.archives import synthetic
+from support.portal import Portal
 
 from flowwatch.api import create_app
 from flowwatch.cli import main

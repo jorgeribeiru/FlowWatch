@@ -2,7 +2,7 @@
 
 import duckdb
 import pytest
-from test_full import CALL, manifest, package
+from support.archives import CALL, manifest, package
 
 from flowwatch.catalog import RESOURCES, query_catalog
 from flowwatch.full import load_full

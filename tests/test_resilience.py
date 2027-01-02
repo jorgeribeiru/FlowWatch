@@ -7,9 +7,10 @@ from zipfile import ZipFile
 
 import httpx
 import pytest
-from test_collection import Portal
-from test_full import CALL, CALLS, package
+from support.archives import CALL, CALLS, package, synthetic
+from support.portal import Portal
 
+from flowwatch import collection
 from flowwatch.api import create_app
 from flowwatch.cli import main
 from flowwatch.collection import coverage, sync
@@ -23,19 +24,6 @@ SCORES = (
     "sobrecarga-nota",
     "nota-de-resiliencia",
 )
-
-
-def synthetic(version, month="2026-10", day=31, methods=()):
-    stream = BytesIO()
-    with ZipFile(stream, "w") as z:
-        z.writestr(
-            "LEIA-ME.txt",
-            f"Mês de referência: {month} (31 dias)\nVersão do arquivo: {version}\n"
-            f"Dados até: {month}-{day}\nArquivo gerado em 2026-11-03T12:00:00Z\n"
-            "Apuração do mês 2026-11-02T00:00:00Z\n",
-        )
-        z.writestr("exemplo.txt", "\n".join(f"{method} /rota" for method in methods))
-    return stream.getvalue(), None
 
 
 def legacy_inventory(db):
@@ -112,6 +100,25 @@ def test_unreadable_legacy_history_stops_only_affected_dataset(tmp_path, damage)
     bad, good = result["rows"]
     assert first["original"]["sha256"] in bad["reason"]
     assert len(bad["editions"]) == 2 and good["version"] == 1
+
+
+def test_metadata_reader_used_for_new_and_legacy_editions(tmp_path, monkeypatch):
+    db = tmp_path / "legacy.duckdb"
+    site = Portal(tmp_path)
+    site.files = {DAILY[0]: synthetic(1)}
+    inspect = collection._archive_metadata
+    reads = []
+
+    def record(path, item):
+        reads.append(item["dataset"])
+        return inspect(path, item)
+
+    monkeypatch.setattr(collection, "_archive_metadata", record)
+    assert sync(db, http=site)["changed"] == 1
+    assert reads == [DAILY[0]]
+    legacy_inventory(db)
+    assert sync(db, http=site)["unchanged"] == 1
+    assert reads == [DAILY[0], DAILY[0]]
 
 
 def test_confirmed_absences_not_invented_or_reparsed(tmp_path, monkeypatch):

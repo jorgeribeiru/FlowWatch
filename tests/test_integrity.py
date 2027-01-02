@@ -5,8 +5,8 @@ from zipfile import ZipFile
 
 import duckdb
 import pytest
-from test_collection import Portal
-from test_full import CALL, CALLS, FINISH, FUNNEL, PAYMENT, manifest, package
+from support.archives import CALL, CALLS, FINISH, FUNNEL, PAYMENT, manifest, package
+from support.portal import Portal
 
 from flowwatch import full
 from flowwatch.collection import sync
