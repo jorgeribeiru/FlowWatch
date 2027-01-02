@@ -12,7 +12,7 @@ from .catalog import calls_closed, query_catalog
 from .contracts import Query, validate
 from .evidence import evidence, narrative
 from .full import verify_artifacts
-from .ingest import sources
+from .ingest import DEMO_CALL_BASE, sources
 from .profiles import profile
 
 
@@ -52,10 +52,10 @@ def _daily_periods(active, filters, rows):
         source = files.get(label)
         if not source:
             status = "missing_file"
-        elif source["cobertura"] != "integral" and any(
-            filters[k] != source[field]
-            for k, field in (("client", "cliente_id"), ("server", "servidor_id"))
-            if k in filters
+        elif source["cobertura"] != "integral" and (
+            filters.get("base", DEMO_CALL_BASE) != DEMO_CALL_BASE
+            or filters.get("client", source["cliente_id"]) != source["cliente_id"]
+            or filters.get("server", source["servidor_id"]) != source["servidor_id"]
         ):
             status = "out_of_scope"
         else:

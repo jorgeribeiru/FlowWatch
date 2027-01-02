@@ -58,6 +58,14 @@ def test_daily_failures_separate_denominators_and_revisions(tmp_path):
         assert partial["falhas_mes"] is partial["peso_dia_no_mes"] is None
 
 
+def test_daily_failures_empty_base_in_integral_is_in_scope(tmp_path):
+    db = tmp_path / "full.duckdb"
+    manifest(tmp_path, package(tmp_path, [CALL]))
+    load_full(tmp_path, db)
+    result = catalog(db, "daily-failures", {"base": "pcm_reports_security"})
+    assert not result["rows"] and result["periods"][0]["status"] == "no_records"
+
+
 def test_daily_failures_partial_scope_and_absence(local_case):
     db, q = local_case
     result = catalog(db, "daily-failures", dict(start="2026-09", end=q.after))

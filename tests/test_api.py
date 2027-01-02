@@ -12,6 +12,7 @@ from flowwatch.cli import export, main
 from flowwatch.contracts import Query
 from flowwatch.ingest import load
 from flowwatch.report import markdown
+from flowwatch.service import catalog
 
 pytestmark = pytest.mark.anyio
 
@@ -84,6 +85,26 @@ async def test_missing_database(tmp_path):
     async with client(path) as api:
         assert (await api.get("/health")).status_code == 503
     assert not path.exists()
+
+
+async def test_daily_scope_by_explicit_base(local_case, capsys):
+    db, q = local_case
+    async with client(db) as api:
+        for base, endpoint, expected in (
+            ("pcm_reports_clients", "/payments/v5/consents", "out_of_scope"),
+            ("pcm_reports_payments", "/security/rota", "no_records"),
+            (None, "/security/rota", "no_records"),
+            ("pcm_reports_payments", "/payments/v5/consents", "observed"),
+        ):
+            filters = dict(start="2026-09", end=q.after, endpoint=endpoint, server=q.server)
+            if base:
+                filters["base"] = base
+            result = catalog(db, "daily-failures", filters)
+            args = [arg for k, v in filters.items() for arg in ("--" + k, v)]
+            assert main(["catalog", "daily-failures", "--db", str(db), *args]) == 0
+            response = await api.get("/catalog/daily-failures", params=filters)
+            assert result == response.json() == json.loads(capsys.readouterr().out)
+            assert [p["status"] for p in result["periods"]] == ["missing_file", expected, expected]
 
 
 async def test_catalog_interfaces(local_case, capsys):

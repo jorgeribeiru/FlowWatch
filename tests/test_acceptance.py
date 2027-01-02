@@ -13,7 +13,7 @@ import pytest
 from flowwatch.contracts import Query
 from flowwatch.ingest import load, sources
 from flowwatch.report import markdown
-from flowwatch.service import investigate
+from flowwatch.service import catalog, investigate
 
 pytestmark = pytest.mark.real
 BTG = "0bd0b05e-ce18-5105-bbe9-ddf16a79eff9"
@@ -73,6 +73,15 @@ def database(kit, tmp_path_factory):
 @pytest.fixture(scope="module")
 def nu(database):
     return investigate(database, Query(BTG, NU, *MONTHS))
+
+
+def test_daily_failures_demo_only_covers_payments(database):
+    filters = dict(start="2026-09", end="2026-11")
+    for base in ("security", "clients", "credit_portability", "payments"):
+        result = catalog(database, "daily-failures", dict(filters, base="pcm_reports_" + base))
+        status = "observed" if base == "payments" else "out_of_scope"
+        assert [p["status"] for p in result["periods"]] == ["missing_file", status, status]
+        assert bool(result["rows"]) == (base == "payments")
 
 
 def test_no_empty_stage_evidence_at_high_cutoff(database, nu):
