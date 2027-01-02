@@ -1,6 +1,7 @@
 """Inventário local e sincronização sequencial das edições públicas."""
 
 import csv
+import hashlib
 import json
 import os
 import re
@@ -17,6 +18,7 @@ from urllib.parse import urlsplit
 
 import duckdb
 
+from .analysis import _calendar
 from .full import (
     _hash,
     check_archive_limits,
@@ -31,6 +33,7 @@ from .profiles import profile
 from .transfer import Http
 
 DATASETS = {kind: name for name, kind in KINDS.items()}
+INSTITUTIONAL = {"chamadas-de-apis", "consentimentos"}
 RESERVE = 512 * 1024**2
 FAILURES = (
     OSError,
@@ -150,6 +153,27 @@ def _load(db, *, published=None):
     return state
 
 
+def _methodology(dataset, month, until):
+    """Calendário da metodologia pública, independente da existência de medições."""
+    if dataset == "consentimentos":
+        _, _, start, last = _calendar(month)
+        return dict(
+            grain=["day", "institution", "role"],
+            aggregation="snapshot",
+            window_start=start.isoformat(),
+            window_end=last.isoformat(),
+            partial=until < last.isoformat() if until else None,
+        )
+    _, last, _, _ = _calendar(month)
+    return dict(
+        grain=["day", "base", "institution", "role", "endpoint", "method", "http_status"],
+        aggregation="sum_single_role",
+        window_start=month + "-01",
+        window_end=last.isoformat(),
+        partial=until < last.isoformat() if until else None,
+    )
+
+
 def coverage(db: Path, *, dataset=None, start=None, end=None):
     """Fotografia da coleta e edição analítica efetivamente selecionada no DuckDB."""
     dataset = _validate(dataset, start, end)
@@ -161,6 +185,8 @@ def coverage(db: Path, *, dataset=None, start=None, end=None):
         active = row.get("active") if db.is_file() else None
         edition = active or row.get("original") or {}
         until = edition.get("dados_ate")
+        if row["dataset"] in INSTITUTIONAL:
+            row["methodology"] = _methodology(row["dataset"], row["month"], until)
         metrics = []
         if active:
             if row["dataset"] == "funil-de-conversao":
@@ -379,10 +405,19 @@ def _publish(path, db, item, digest, history, *, recovery=None):
         if archive.testzip() is not None:
             raise ValueError("Falha de CRC no original")
         text = ""
+        dictionary_hash = None
         if "LEIA-ME.txt" in archive.namelist():
-            text = archive.read("LEIA-ME.txt").decode("utf-8-sig", errors="replace")
+            dictionary = archive.read("LEIA-ME.txt")
+            dictionary_hash = hashlib.sha256(dictionary).hexdigest()
+            text = dictionary.decode("utf-8-sig", errors="replace")
     version = re.search(r"(?m)^\s*Versão do arquivo\s+(\d+)", text)
     until = re.search(r"(?m)^\s*Dados até\s+(\d{4}-\d{2}-\d{2})", text)
+    number = int(version[1]) if version else None
+    known = history.get(number)
+    if known and known["sha256"] != digest:
+        raise ValueError(f"Conteúdo alterado sem mudança de versão (v{number})")
+    if item["dataset"] in INSTITUTIONAL and until:
+        date.fromisoformat(until[1])
     relative = f"coleta/originais/{digest}.zip"
     dest = _store(db) / relative
     dest.parent.mkdir(parents=True, exist_ok=True)
@@ -392,18 +427,20 @@ def _publish(path, db, item, digest, history, *, recovery=None):
     return dict(
         **base,
         path=relative,
-        version=int(version[1]) if version else None,
+        version=number,
         dados_ate=until[1] if until else None,
+        dictionary_sha256=dictionary_hash,
+        collected=known.get("collected") if known else _now()[:10],
     )
 
 
 def _history(row, published):
     """Cruzar todas as versões da competência, inclusive as inativas no DuckDB."""
     history = published.copy()
-    if row["dataset"] not in KINDS:
+    if row["dataset"] not in KINDS and row["dataset"] not in INSTITUTIONAL:
         return history
     for edition in [*row.get("editions", {}).values(), row.get("original")]:
-        if not edition:
+        if not edition or edition["version"] is None:
             continue
         version = edition["version"]
         known = history.get(version)
@@ -418,7 +455,7 @@ def _history(row, published):
 
 def _recover(db, row, history):
     """Reconciliar o catálogo restaurado com as edições locais antes do HTTP."""
-    if not history:
+    if not history or row["dataset"] not in KINDS:
         return False
     active = row.get("active")
     version = max(history)
@@ -468,6 +505,9 @@ def _collect(db, http, item, row, part, output, history):
     else:
         try:
             original = _publish(part, db, item, digest, history)
+            prior = row.get("editions", {}).get(digest)
+            if prior and item["dataset"] not in KINDS:
+                original.update(collected=prior.get("collected"), origin=prior["origin"])
         except FAILURES as exc:
             # Falhas de esquema detectadas antes da ingestão também preservam o recebido.
             if part.exists():

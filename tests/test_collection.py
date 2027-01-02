@@ -1,5 +1,6 @@
 """Execuções offline. O portal simulado entrega apenas ZIPs sintéticos."""
 
+import hashlib
 import json
 import os
 import shutil
@@ -273,6 +274,42 @@ def test_unknown_dataset_preserved_despite_another_failure(tmp_path):
     assert coverage(db, start="2026-11")["rows"] == []
 
 
+@pytest.mark.parametrize("name", ["consentimentos", "chamadas-de-apis"])
+def test_institutional_archives_are_versioned_without_enabling_metrics(tmp_path, name):
+    db = tmp_path / "family.duckdb"
+    site = Portal(tmp_path)
+    site.files.clear()
+    path = tmp_path / "original.zip"
+
+    def receive(version, day):
+        dictionary = f"Versão do arquivo {version}\nDados até 2026-10-{day}"
+        with ZipFile(path, "w") as archive:
+            archive.writestr("LEIA-ME.txt", dictionary)
+        site.files[name] = path.read_bytes(), None
+        return sync(db, http=site), hashlib.sha256(dictionary.encode()).hexdigest()
+
+    result, digest = receive(1, 12)
+    [row] = result["rows"]
+    assert row["preserved"] and not row["validated"] and not row["indicators"]
+    assert row["original"]["dictionary_sha256"] == digest
+    assert row["methodology"]["partial"]
+    assert sync(db, http=site)["unchanged"] == 1
+    rejected, _ = receive(1, 17)
+    assert rejected["failed"] == 1 and len(rejected["rows"][0]["editions"]) == 1
+    revised, _ = receive(2, 30)
+    [latest] = revised["rows"]
+    assert len(latest["editions"]) == 2 and latest["version"] == 2
+    assert all(edition["preserved"] for edition in latest["editions"].values())
+    method = latest["methodology"]
+    if name == "consentimentos":
+        assert method["aggregation"] == "snapshot" and not method["partial"]
+        assert (method["window_start"], method["window_end"]) == ("2026-09-26", "2026-10-30")
+    else:
+        assert method["aggregation"] == "sum_single_role" and method["partial"]
+        assert (method["window_start"], method["window_end"]) == ("2026-10-01", "2026-10-31")
+    assert not db.exists()
+
+
 def test_first_rejected_csv_allows_recovery_in_empty_database(tmp_path):
     db = tmp_path / "new.duckdb"
     site = Portal(tmp_path)
@@ -426,6 +463,7 @@ async def test_family_gaps_distinguish_missing_from_unavailable(tmp_path, capsys
         == [dict(dataset=names[1], start="2027-01", end="2027-01", status="missing_file")]
     )
     assert all(not r["validated"] for r in result["rows"])
+    assert all(r["methodology"]["partial"] is None for r in result["rows"])
     assert [r["status"] for r in result["rows"]] == ["unavailable"] * 3 + ["missing_file"]
     assert sum(r["missing"] for r in result["rows"]) == 1
     assert not coverage(db, dataset=names[0])["gaps"]
