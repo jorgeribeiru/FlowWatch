@@ -222,6 +222,21 @@ def test_daily_failures_against_original_csv(full_db, full_kit):
     assert peak["peso_dia_no_mes"] == 16_796 / 82_952
 
 
+def test_pair_activity_does_not_supply_reporting_coverage(full_db):
+    period = dict(start="2026-11", end="2026-11")
+    with duckdb.connect(full_db, read_only=True) as con:
+        balances = query_catalog(con, "call-balance", period)
+        assert sum(r["validas"] for r in balances) == 58_427_130_501
+        assert sum(r["sem_par"] for r in balances) == 69_388_786
+    names = ["mqd", "reporte-diario", "reporte-nota"]
+    result = coverage(full_db, dataset=["chamadas-entre-instituicoes", *names], **period)
+    [calls] = result["rows"]
+    assert calls["validated"] and calls["indicators"] == ["volumes", "payment_calls"]
+    assert result["gaps"] == [dict(dataset=name, **period, status="missing_file") for name in names]
+    # Diagnóstico do kit isolado, sem consulta do catálogo remoto.
+    assert result["checked_at"] is None
+
+
 def test_directional_pairs_routes_and_partial_subset(full_db):
     with duckdb.connect(full_db, read_only=True) as con:
         totals = con.execute(
