@@ -25,7 +25,7 @@ class Filters(BaseModel):
 
 class CoverageFilters(BaseModel):
     model_config = ConfigDict(extra="forbid")
-    dataset: str | None = None
+    dataset: list[str] | None = None
     start: str | None = None
     end: str | None = None
 

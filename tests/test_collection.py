@@ -402,6 +402,67 @@ async def test_indicators_require_payment_data_and_follow_the_active_revision(tm
 
 
 @pytest.mark.anyio
+async def test_family_gaps_distinguish_missing_from_unavailable(tmp_path, capsys, monkeypatch):
+    class Family:
+        def page(self, url):
+            month = "2027-01" if url == HOME else "2026-12"
+            return (
+                f'<select name="mes"><option selected value="{month}"></option>'
+                '<option value="2026-12"></option></select>'
+                '<li data-conjunto="chamadas-de-apis"></li>'
+                + ('<li data-conjunto="consentimentos"></li>' if url != HOME else "")
+            )
+
+    db = tmp_path / "family.duckdb"
+    monkeypatch.setattr("flowwatch.collection.Http", Family)
+    names = ["chamadas-de-apis", "consentimentos"]
+    params = dict(dataset=names, start="2026-12", end="2027-01")
+    plan = sync(db, preview=True, **params)
+    result = sync(db, **params)
+    assert result["pending"] == 4 and result["files"] == 0
+    assert (
+        result["gaps"]
+        == plan["gaps"]
+        == [dict(dataset=names[1], start="2027-01", end="2027-01", status="missing_file")]
+    )
+    assert all(not r["validated"] for r in result["rows"])
+    assert [r["status"] for r in result["rows"]] == ["unavailable"] * 3 + ["missing_file"]
+    assert sum(r["missing"] for r in result["rows"]) == 1
+    assert not coverage(db, dataset=names[0])["gaps"]
+    assert coverage(db, dataset=names[1])["issues"] == result["issues"]
+    args = ["coverage", "--db", str(db), "--start", "2026-12", "--end", "2027-01"]
+    assert main([*args, "--dataset", names[0], "--dataset", names[1]]) == 0
+    cli = json.loads(capsys.readouterr().out)
+    assert cli["requested"] == params
+    async with httpx.AsyncClient(
+        transport=httpx.ASGITransport(app=create_app(db)), base_url="http://local"
+    ) as api:
+        assert (await api.get("/coverage", params=params)).json() == cli
+        assert (await api.get("/coverage", params={"dataset": [names[0], "!"]})).status_code == 422
+    historical = tmp_path / "historical.duckdb"
+    period = dict(start="2026-10", end="2026-11")
+    plan = sync(historical, preview=True, **period)
+    actual = sync(historical, **period)
+    assert actual["rows"] == []
+    assert actual["gaps"] == plan["gaps"] == coverage(historical, **period)["gaps"]
+    assert [gap["dataset"] for gap in actual["gaps"]] == names
+
+
+def test_gaps_include_whole_missing_dataset_and_merge_consecutive_months(tmp_path):
+    db = tmp_path / "coverage.duckdb"
+    sync(db, http=Portal(tmp_path))
+    period = dict(start="2026-09", end="2027-02")
+    result = coverage(db, dataset=[CALLS, FUNNEL, CALLS], **period)
+    assert result["gaps"] == [
+        dict(dataset=CALLS, start="2026-09", end="2026-09", status="missing_file"),
+        dict(dataset=CALLS, start="2026-11", end="2027-02", status="missing_file"),
+        dict(dataset=FUNNEL, **period, status="missing_file"),
+    ]
+    assert len(result["rows"]) == 1
+    assert coverage(db, start="2026-11", end="2027-02")["gaps"] == result["gaps"][1:2]
+
+
+@pytest.mark.anyio
 async def test_missing_interval_diagnostic_and_preserved_history(tmp_path, capsys, monkeypatch):
     class January:
         def page(self, url):

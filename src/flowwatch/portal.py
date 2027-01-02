@@ -143,6 +143,7 @@ def discover(http):
                     month=month,
                     themes=[],
                     url=None,
+                    missing=True,
                     reason="Conjunto não localizado na competência",
                 ),
             )

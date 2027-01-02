@@ -15,6 +15,7 @@ import pytest
 from flowwatch.api import create_app
 from flowwatch.catalog import query_catalog
 from flowwatch.cli import main
+from flowwatch.collection import coverage
 from flowwatch.contracts import Query
 from flowwatch.full import load_full
 from flowwatch.report import markdown
@@ -256,6 +257,49 @@ def test_all_payment_pairs_in_november(full_db, full_kit):
 @pytest.fixture
 def anyio_backend():
     return "asyncio"
+
+
+@pytest.mark.anyio
+async def test_unfiltered_coverage_finds_missing_november_calls(full_kit, tmp_path, capsys):
+    db = tmp_path / "partial.duckdb"
+    root = tmp_path / "kit"
+    (root / "originais").mkdir(parents=True)
+    lines = (full_kit / "manifesto.csv").read_bytes().splitlines(keepends=True)
+    (root / "manifesto.csv").write_bytes(
+        b"".join(line for line in lines if b"2026-11_chamadas" not in line)
+    )
+    for file in (full_kit / "originais").glob("*.zip"):
+        if not file.name.startswith("2026-11_chamadas"):
+            shutil.copyfile(file, root / "originais" / file.name)
+    load_full(root, db)
+    assert verify(db)["rows"] == 2_673_617
+    period = dict(start="2026-10", end="2026-11")
+    calls = "chamadas-entre-instituicoes"
+    filtered = coverage(db, dataset=calls, **period)
+    general = coverage(db, **period)
+    assert general["issues"] == filtered["issues"] and len(general["issues"]) == 1
+    assert calls in general["issues"][0] and "2026-11" in general["issues"][0]
+    assert len(general["rows"]) == 3
+    assert (
+        coverage(db)["gaps"]
+        == general["gaps"]
+        == [dict(dataset=calls, start="2026-11", end="2026-11", status="missing_file")]
+    )
+    assert not coverage(db, dataset="funil-de-conversao", **period)["issues"]
+    assert (
+        main(["coverage", "--db", str(db), "--start", period["start"], "--end", period["end"]]) == 0
+    )
+    assert json.loads(capsys.readouterr().out) == general
+    async with httpx.AsyncClient(
+        transport=httpx.ASGITransport(app=create_app(db)), base_url="http://local"
+    ) as api:
+        assert (await api.get("/coverage", params=period)).json() == general
+    result = investigate(db, Query(BTG, NU, period["start"], period["end"]))
+    assert [item["status"] for item in result["technical"]["coverage"]] == [
+        "missing_file",
+        "observed",
+        "missing_file",
+    ]
 
 
 @pytest.mark.anyio

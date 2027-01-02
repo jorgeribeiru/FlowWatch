@@ -152,7 +152,7 @@ def _load(db, *, published=None):
 
 def coverage(db: Path, *, dataset=None, start=None, end=None):
     """Fotografia da coleta e edição analítica efetivamente selecionada no DuckDB."""
-    _validate(dataset, start, end)
+    dataset = _validate(dataset, start, end)
     state = _load(db)
     result = []
     for _, row in sorted(state["rows"].items()):
@@ -193,37 +193,64 @@ def coverage(db: Path, *, dataset=None, start=None, end=None):
         profile="integral",
         checked_at=state.get("checked_at"),
         rows=result,
-        **_diagnose(result, dataset, start, end, state["issues"]),
+        **_diagnose(
+            state["rows"].values(),
+            dataset,
+            start,
+            end,
+            state["issues"],
+            state.get("catalog_datasets", []),
+        ),
     )
 
 
-def _diagnose(rows, dataset, start, end, issues):
-    """Descrever faixas sem registro sem criar competências no catálogo."""
-    if not (start or end):
-        return dict(issues=issues)
-    diagnostics = list(issues)
-    requested = dict(dataset=dataset, start=start, end=end)
-    if not rows:
-        diagnostics.append(
-            f"Sem registro no inventário para {dataset or 'todos os conjuntos'} "
-            f"de {start or 'início'} a {end or 'fim'}."
-        )
-    elif start and end:
+def _ordinal(month):
+    return int(month[:4]) * 12 + int(month[5:]) - 1
 
-        def ordinal(month):
-            return int(month[:4]) * 12 + int(month[5:]) - 1
 
-        def label(n):
-            return f"{n // 12:04d}-{n % 12 + 1:02d}"
+def _label(n):
+    return f"{n // 12:04d}-{n % 12 + 1:02d}"
 
-        cursor = ordinal(start)
-        for month in [*sorted({ordinal(row["month"]) for row in rows}), ordinal(end) + 1]:
-            if cursor < month:
-                diagnostics.append(
-                    f"Sem registro no inventário de {label(cursor)} a {label(month - 1)}."
-                )
-            cursor = month + 1
-    return dict(requested=requested, issues=diagnostics)
+
+def _diagnose(inventory, dataset, start, end, issues, catalog_datasets=()):
+    """Comparar cada conjunto com a mesma janela sem fabricar linhas de dados."""
+    result = dict(issues=list(issues), gaps=[])
+    if start or end:
+        requested = dataset[0] if len(dataset) == 1 else list(dataset) or None
+        result["requested"] = dict(dataset=requested, start=start, end=end)
+    names = dataset or (catalog_datasets if start or end else ())
+    months = {name: set() for name in names}
+    bounds = set()
+    for row in inventory:
+        month = row["month"]
+        if dataset and row["dataset"] not in dataset:
+            continue
+        bounds.add(month)
+        available = months.setdefault(row["dataset"], set())
+        if not row.get("missing") or row.get("active") or row.get("original"):
+            available.add(month)
+    first = start or min(bounds, default=None)
+    last = end or max(bounds, default=None)
+    if not months and (start or end):
+        months[None] = set()
+    for name, present in sorted(months.items()):
+        if not first or not last or first > last:
+            ranges = [(start, end)]
+        else:
+            ranges = []
+            cursor = _ordinal(first)
+            observed = sorted(_ordinal(m) for m in present if first <= m <= last)
+            for month in [*observed, _ordinal(last) + 1]:
+                if cursor < month:
+                    ranges.append((_label(cursor), _label(month - 1)))
+                cursor = month + 1
+        for left, right in ranges:
+            result["gaps"].append(dict(dataset=name, start=left, end=right, status="missing_file"))
+            result["issues"].append(
+                f"Sem registro no inventário para {name or 'todos os conjuntos'} "
+                f"de {left or 'início'} a {right or 'fim'}."
+            )
+    return result
 
 
 def _closed(until):
@@ -234,18 +261,20 @@ def _closed(until):
 
 
 def _validate(dataset, start, end):
-    if dataset is not None and not re.fullmatch(SLUG, dataset):
+    names = (dataset,) if isinstance(dataset, str) else dataset or ()
+    if any(not isinstance(name, str) or not re.fullmatch(SLUG, name) for name in names):
         raise ValueError("Identificador de conjunto inválido.")
     for month in (start, end):
         if month is not None and not re.fullmatch(MONTH, month):
             raise ValueError("Use competências AAAA-MM.")
     if start and end and start > end:
         raise ValueError("Período invertido.")
+    return tuple(dict.fromkeys(names))
 
 
 def _selected(row, dataset, start, end):
     return (
-        (not dataset or row["dataset"] == dataset)
+        (not dataset or row["dataset"] in dataset)
         and (not start or row["month"] >= start)
         and (not end or row["month"] <= end)
     )
@@ -255,6 +284,8 @@ def _plan(db, http, state, dataset, start, end, recheck_known):
     found = discover(http)
     state["issues"] = found["issues"]
     items = {f"{r['month']}_{r['dataset']}": r for r in found.pop("items")}
+    if items and not dataset:
+        state["catalog_datasets"] = sorted({r["dataset"] for r in items.values()})
     for key, old in state["rows"].items():
         item = items.setdefault(
             key,
@@ -263,10 +294,13 @@ def _plan(db, http, state, dataset, start, end, recheck_known):
                 month=old["month"],
                 themes=old["themes"],
                 url=None,
+                missing=old.get("missing", False),
                 reason="Ausente do catálogo atual",
             ),
         )
         known = old.get("url") or old.get("active", {}).get("origin")
+        if old.get("active") or old.get("original"):
+            item.pop("missing", None)
         if not item["url"] and recheck_known and known:
             item.update(url=known, known=True)
     sizes = []
@@ -292,7 +326,9 @@ def _plan(db, http, state, dataset, start, end, recheck_known):
         unknown_sizes=sizes.count(None),
         known_bytes=sum(size or 0 for size in sizes),
         free_bytes=shutil.disk_usage(parent).free,
-    ) | _diagnose(scope, dataset, start, end, found["issues"])
+    ) | _diagnose(
+        items.values(), dataset, start, end, found["issues"], state.get("catalog_datasets", [])
+    )
 
 
 def _publish(path, db, item, digest, history, *, recovery=None):
@@ -449,7 +485,7 @@ def sync(
     db: Path, *, preview=False, dataset=None, start=None, end=None, recheck_known=False, http=None
 ):
     """Revalidar cada competência isoladamente. Uma falha não desfaz outro conjunto."""
-    _validate(dataset, start, end)
+    dataset = _validate(dataset, start, end)
     http = http or Http()
     if preview:
         return _plan(db, http, _load(db), dataset, start, end, recheck_known)
@@ -477,6 +513,7 @@ def sync(
                 dataset=item["dataset"],
                 month=item["month"],
                 themes=item["themes"],
+                missing=item.get("missing", False),
                 listed=bool(item["url"] and not item.get("known")),
                 last_attempt=_now(),
             )
@@ -485,7 +522,10 @@ def sync(
                 recovered = _recover(db, row, history)
                 output["recovered"] += int(recovered)
                 if not item["url"]:
-                    row.update(status="unavailable", reason=item["reason"])
+                    row.update(
+                        status="missing_file" if row["missing"] else "unavailable",
+                        reason=item["reason"],
+                    )
                     output["pending"] += 1
                 else:
                     row["url"] = item["url"]
