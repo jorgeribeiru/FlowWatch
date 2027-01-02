@@ -12,11 +12,11 @@ from .catalog import RESOURCES
 from .collection import coverage, sync
 from .contracts import Query
 from .full import load_full
-from .ingest import load
 from .portal import discover
-from .profiles import DATABASES, profile
 from .report import markdown
 from .service import catalog, connect, investigate, verify
+from .storage.demo import load
+from .storage.profiles import DATABASES, profile
 from .transfer import Http
 
 # Apenas filtros da demonstração. O motor não conhece as instituições do kit.

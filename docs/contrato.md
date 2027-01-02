@@ -8,6 +8,23 @@ Um arquivo DuckDB pertence a um único perfil. `demo` é a carga original da Spr
 
 `flowwatch.catalog.query_catalog(con, resource: str, filters: dict)` retorna uma lista de dicionários em ordem estável. Os recursos são `months`, `flows`, `institutions`, `routes`, `coverage`, `stages`, `volumes`, `daily-failures`, `pair-clients`, `pair-servers`, `call-balance` e `reconciliation`. Filtros opcionais `client`, `server` (UUID), `start`, `end` (meses civis inclusivos), `base`, `flow`, `endpoint`. Rejeitar combinações incompatíveis com ValueError. Reconciliação exige start=end e usa a coorte do funil de pagamento. Campos das linhas em português. Sem observações, lista vazia. A CLI e a API usam o mesmo serviço.
 
+### Mapa do armazenamento
+
+Os dois perfis compartilham a consulta das fontes ativas em `flowwatch.storage`. Na carga integral, a leitura do dicionário e a conversão do CSV usam as mesmas definições de colunas e tipos. Os esquemas `storage/schema.sql` e `storage/full.sql` são recursos do pacote instalado. A carga encontra os arquivos com `importlib.resources`, inclusive quando o diretório atual fica fora do clone.
+
+| Módulo em `src/flowwatch/storage/` | Responsabilidade |
+| --- | --- |
+| `profiles.py` | Identificar o perfil, reconhecer bancos da Sprint 01 e impedir cargas incompatíveis |
+| `demo.py` | Conferir o manifesto e os CSVs do recorte e atualizar o histórico demonstrativo |
+| `archives.py` | Ler manifesto, dicionário e referências da rede, validar os membros e extrair o CSV com conferência de CRC |
+| `parquet.py` | Validar e tipar linhas, gravar partições, verificar a presença de pagamentos e definir as views |
+| `artifacts.py` | Resolver a pasta do banco, conferir hashes e dicionários, preservar rejeições e publicar arquivos |
+| `publication.py` | Coordenar a transação integral, as revisões, a recomposição dos metadados legados e a troca das views |
+
+A coleta e a CLI continuam usando `flowwatch.full`. Essa entrada mantém os limites de expansão para a inspeção e a carga. Os caminhos `flowwatch.ingest` e `flowwatch.profiles` atendem a scripts e testes anteriores. A leitura da tabela mensal do dicionário continua acessível por `flowwatch.network.network_totals`.
+
+O SQL de elegibilidade está em `flowwatch.rules.PAYMENT_PAIRS_SQL`. A análise e a verificação de cobertura usam a mesma seleção de pares. A cobertura exige uma base positiva para indicar a disponibilidade de conversão. A análise preserva os pares elegíveis com denominador zero.
+
 ### Originais e dados tipados
 
 Na primeira carga, `collected_at` opcional registra em `coletado_em` a data documentada de coleta, nula se desconhecida. O catálogo interno `revisoes_integrais` guarda também o instante local de ingestão em `recebido_em` (TIMESTAMPTZ), excluído do resultado comparável. `gerado_em`, `apurado_em` e `dados_ate` descrevem a edição oficial. `origem` identifica a URL, `sha256` identifica o ZIP. O manifesto é a âncora de confiança local.

@@ -55,6 +55,24 @@ def test_check_limits_before_opening_dictionary(tmp_path, monkeypatch, limit):
         full.inspect_original(path, path.name)
 
 
+@pytest.mark.parametrize("limit", ["MEMBER_LIMIT", "EXPANSION_LIMIT"])
+def test_limits_also_apply_during_import_and_archive_preservation(tmp_path, monkeypatch, limit):
+    db = tmp_path / "db"
+    site = Portal(tmp_path)
+    original = site.files[CALLS]
+    site.files = {"consentimentos": original}
+    path = next((tmp_path / "originais").glob("*.zip"))
+    manifest(tmp_path, ";".join(map(str, full.inspect_original(path, path.name).values())))
+    monkeypatch.setattr(full, limit, 1)
+    with pytest.raises(ValueError, match="acima do limite"):
+        full.load_full(tmp_path, db)
+    [quarantined] = (tmp_path / "db.files/quarentena").glob("*/original.zip")
+    assert quarantined.read_bytes() == original[0]
+    result = sync(db, http=site)
+    assert result["failed"] == 1 and "acima do limite" in result["rows"][0]["reason"]
+    assert not result["rows"][0]["preserved"]
+
+
 @pytest.mark.parametrize("artifact", ["parquet", "bronze", "dicionario"])
 def test_inherited_revision_must_be_intact_before_publishing(tmp_path, artifact):
     db = tmp_path / "db"

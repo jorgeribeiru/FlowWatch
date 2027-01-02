@@ -4,19 +4,15 @@ import json
 import os
 import time
 from contextlib import contextmanager
-from pathlib import Path
 
 import duckdb
 
-from ..full import has_payment_data, verify_artifacts
-from ..ingest import KINDS, sources
-from ..profiles import profile
+from ..storage import KINDS, sources
+from ..storage.artifacts import store_path, verify_artifacts
+from ..storage.parquet import has_payment_data
+from ..storage.profiles import profile
 
 DATASETS = {kind: name for name, kind in KINDS.items()}
-
-
-def _store(db):
-    return Path(str(db.resolve()) + ".files")
 
 
 @contextmanager
@@ -53,7 +49,7 @@ def _save(path, state):
 
 
 def _load(db, *, published=None):
-    path = _store(db) / "coleta" / "estado.json"
+    path = store_path(db) / "coleta" / "estado.json"
     state = (
         json.loads(path.read_text(encoding="utf-8")) if path.exists() else dict(rows={}, issues=[])
     )
@@ -104,7 +100,7 @@ def _load(db, *, published=None):
                 )
                 payment = payments.get(s["sha256"])
                 if payment is None:
-                    payment = has_payment_data(con, s["kind"], _store(db) / s["parquet"])
+                    payment = has_payment_data(con, s["kind"], store_path(db) / s["parquet"])
                 row["active"] = dict(
                     payment=payment,
                     version=s["versao"],

@@ -212,4 +212,6 @@ uv run --locked pytest -m full
 uv run --locked pytest
 ```
 
-Sem cada variável, o pytest pula os testes do respectivo kit. Os testes `full` reconstroem dois bancos temporários com cópias de `originais/` e `manifesto.csv`. Usam `controle/` separadamente para verificar as saídas. A CI executa Ruff, formatação e apenas os testes rápidos com dados mínimos.
+Sem cada variável, o pytest pula os testes do respectivo kit. O aceite integral compartilha uma carga temporária por sessão. `test_full_load.py` verifica a recarga e a reconstrução independente, `test_full_analysis.py` confere os indicadores e `test_full_acceptance.py` cobre as interfaces e os cenários de cobertura. A carga usa apenas cópias de `originais/` e `manifesto.csv`. Os testes usam `controle/` separadamente para verificar as saídas. A CI executa Ruff, formatação e apenas os testes rápidos com dados mínimos.
+
+Consulte o [mapa do armazenamento](docs/contrato.md#mapa-do-armazenamento) para localizar as regras de ingestão, os dois esquemas SQL e a verificação dos artefatos.

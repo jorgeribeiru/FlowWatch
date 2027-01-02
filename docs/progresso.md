@@ -1,4 +1,19 @@
-# Sprint 03 · Fase 0A
+# Sprint 03 · Fase 0B
+
+O [PR #8](https://github.com/jorgeribeiru/FlowWatch/pull/8) integrou os oito commits da 0A em `e5bcfff` sobre `14ce28c`. A árvore `98a7a165` é a mesma de `d13b084`. A [CI pós-merge](https://github.com/jorgeribeiru/FlowWatch/actions/runs/53320854556) aprovou 231 testes rápidos. A branch `refactor/s03-armazenamento` parte desse merge.
+
+## Armazenamento e aceite integral · 02/01/2027
+
+- **Referência.** Em uma instalação não editável da 0A passaram 261 testes permanentes e 48 externos. Os bancos e os oito arquivos de comparação foram gerados em diretório temporário. Os kits e os controles permanecem fora do Git.
+- **Testes.** `3836ea7` confere limites de expansão durante a carga e a preservação, quarentena e recomposição das tabelas de indicadores e referências em um banco legado. Os três casos passaram com a implementação anterior. `79bc882` separou os 14 casos de aceite integral em três arquivos com uma carga compartilhada por sessão e reconstrução independente.
+- **Estrutura.** `47bc937` extraiu a elegibilidade sem alterar o SQL. `ab3891d`, `c11fc51`, `3f83b4c`, `a9d50b3` e `72d080b` organizaram a [camada de armazenamento](contrato.md#mapa-do-armazenamento). A carga deixou de importar o motor de análise. Considerando produção e testes, os arquivos Python com mais de 350 linhas passaram de três para um e os com mais de 500 de um para zero.
+- **Compatibilidade.** A 0B leu os dois bancos gerados pela 0A. Com transporte simulado e os quatro ZIPs reais, a restauração de outubro recuperou as duas partições de novembro. A repetição manteve quatro edições sem duplicação. Os 12 artefatos, as quatro investigações e os oito saldos da rede coincidiram.
+- **Resultados.** 128.097 registros no perfil demonstrativo e 5.101.906 no integral. A comparação por posição das colunas originais com os quatro Parquets de controle encontrou zero diferenças. Foram confirmados 898 pares e 32.586 observações diárias. As 12 consultas pela CLI e API e os oito arquivos JSON e Markdown coincidiram com a 0A. BTG → Nu manteve −6,55 p.p. e BTG → Itaú +8,83 p.p. Em 03/11/2026, o Banco do Brasil como servidor registrou 16.060 falhas em 62.960 válidas na rota de consentimentos de pagamentos (25,51%).
+- **Validação.** Python 3.12.16, instalações pelo lockfile fora do clone, dois esquemas SQL idênticos no pacote e verificações de Ruff e formatação aprovadas. Passaram 234 testes rápidos, 15 do kit 01, 15 do kit 02 e 48 externos. Total de 312 sem pulos.
+
+Aguardar revisão conjunta do PR da 0B antes de integrar. A fase 0C permanece fora desta entrega.
+
+## Fase 0A · histórico integrado
 
 Base da branch `refactor/s03-coleta` em `14ce28c`. O [PR #7](https://github.com/jorgeribeiru/FlowWatch/pull/7) encerrou a Sprint 02 com os dois commits originais, árvore `13dd4399` idêntica à aprovada e [CI verde](https://github.com/jorgeribeiru/FlowWatch/actions/runs/53248483538).
 
@@ -9,8 +24,6 @@ Base da branch `refactor/s03-coleta` em `14ce28c`. O [PR #7](https://github.com/
 - **Pacote.** `6791efc`, `819b4ec` e `840a488` separaram o inventário, o diagnóstico, o planejamento e as edições da coordenação. Veja o [mapa da coleta](coleta.md#mapa-do-código). Os arquivos Python acima de 350 linhas passaram de cinco para três e os acima de 500 de três para um. O maior arquivo da coleta tem 296 linhas e o maior dos seus testes tem 307.
 - **Validação.** Python 3.12.16, duas instalações não editáveis com lock, ambos os SQL presentes, Ruff e formatação aprovados. Os 259 casos anteriores conservaram parâmetros e marcadores. Passaram 231 rápidos, 15 do kit 01, 15 do kit 02 e os 48 externos, total de 309 sem pulos. Com HTTP simulado, a R13 preservou as quatro edições reais e registrou só uma pendência de MQD. Um inventário sintético criado pela versão anterior recuperou a v2 sobre banco restaurado na v1 com resposta 304 e zero bytes baixados.
 - **Resultados.** Reconstrução fora do clone com 128.097 e 5.101.906 registros. As 12 consultas do README coincidiram entre CLI e API e com a base anterior. Os oito arquivos de BTG → Nu (−6,55 p.p.) e BTG → Itaú (+8,83 p.p.) mantiveram nomes e bytes. Em 03/11/2026, Banco do Brasil como servidor na rota de consentimentos de pagamentos manteve 16.060 falhas em 62.960 chamadas válidas (25,51%).
-
-Aguardar revisão conjunta do PR da 0A. A fase 0B não foi iniciada.
 
 # Sprint 02 · histórico integrado
 

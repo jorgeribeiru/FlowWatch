@@ -1,45 +1,10 @@
 """Confronto mensal dos pares identificados com a tabela de rede do LEIA-ME."""
 
-import re
 from calendar import monthrange
 from datetime import date
 
-from .ingest import sources
-
-_LABELS = {
-    "Dados do cliente": "pcm_reports_clients",
-    "Portabilidade de crédito": "pcm_reports_credit_portability",
-    "Iniciação de pagamentos": "pcm_reports_payments",
-    "Segurança": "pcm_reports_security",
-}
-_COUNT = r"(?:[0-9]+|[0-9]{1,3}(?:\.[0-9]{3})+)"
-
-
-def network_totals(text):
-    """Aceitar só a tabela identificada da edição. Não adivinhar um leiaute novo."""
-    marker = "A CONTA COM AS TELAS, NESTE MÊS"
-    if text.count(marker) != 1:
-        return {}
-    section = text.split(marker)[1].split("2. PERÍODO E VERSÃO")[0]
-    lines = [" ".join(line.split()) for line in section.splitlines()]
-    header = "grupo de APIs este arquivo telas diferença"
-    if lines.count(header) != 1:
-        return {}
-    result = {}
-    for line in lines[lines.index(header) + 1 :]:
-        if not line:
-            break
-        fields = line.rsplit(" ", 3)
-        if len(fields) != 4 or fields[0] not in _LABELS:
-            return {}
-        base = _LABELS[fields[0]]
-        if base in result or not all(len(n) <= 25 and re.fullmatch(_COUNT, n) for n in fields[1:]):
-            return {}
-        values = tuple(int(n.replace(".", "")) for n in fields[1:])
-        if any(n >= 2**63 for n in values):
-            return {}
-        result[base] = values
-    return result
+from .storage import sources
+from .storage.archives import network_totals as network_totals
 
 
 def _balance(row, ref, source):
