@@ -38,6 +38,135 @@ def synthetic(version, month="2026-10", day=31, methods=()):
     return stream.getvalue(), None
 
 
+def legacy_inventory(db):
+    path = db.parent / (db.name + ".files/coleta/estado.json")
+    state = json.loads(path.read_text(encoding="utf-8"))
+    [row] = state["rows"].values()
+    for edition in [row["original"], *row["editions"].values()]:
+        edition.update(version=None, dados_ate=None)
+        edition.pop("apurado_em", None)
+        edition.pop("gerado_em", None)
+    path.write_text(json.dumps(state), encoding="utf-8")
+    return path
+
+
+@pytest.mark.parametrize("mode", ["direct", "200", "304", "inactive"])
+def test_upgrade_reads_legacy_editions_before_accepting_a_version(tmp_path, monkeypatch, mode):
+    db = tmp_path / "old.duckdb"
+    name = "tempo-de-resposta-diario"
+    site = Portal(tmp_path)
+    data, _ = synthetic(1)
+    site.files = {name: (data, '"old"' if mode == "304" else None)}
+    with monkeypatch.context() as patch:
+        patch.setattr("flowwatch.collection._now", lambda: "2026-11-04T12:00:00+00:00")
+        [first] = sync(db, http=site)["rows"]
+    original = first["original"]
+    if mode == "inactive":
+        site.files[name] = synthetic(2)
+        sync(db, http=site)
+    state = legacy_inventory(db)
+    previous = state.read_bytes()
+    sync(db, http=site, preview=True)
+    assert coverage(db)["rows"][0]["version"] is None and state.read_bytes() == previous
+    if mode in ("200", "304"):
+        repeated = sync(db, http=site)
+        assert repeated["unchanged"] == 1
+        assert repeated["downloaded_bytes"] == (0 if mode == "304" else len(data))
+        assert repeated["rows"][0]["original"] == original
+
+    wrong, _ = synthetic(1, day=30)
+    site.files[name] = (wrong, '"other"')
+    [failed] = sync(db, http=site)["rows"]
+    assert failed["status"] == "failed" and "v1" in failed["reason"]
+    assert failed["version"] == (2 if mode == "inactive" else 1)
+    assert failed["editions"][original["sha256"]] == {**original, "preserved": True}
+    assert (state.parent.parent / original["path"]).read_bytes() == data
+    rejected = state.parent / "quarentena" / f"{hashlib.sha256(wrong).hexdigest()}.zip"
+    assert rejected.read_bytes() == wrong
+    assert rejected.with_suffix(".txt").read_text(encoding="utf-8") == failed["reason"]
+    assert len(failed["editions"]) == failed["version"]
+    site.files[name] = synthetic(failed["version"] + 1)
+    [latest] = sync(db, http=site)["rows"]
+    assert latest["version"] == failed["version"] + 1
+    assert latest["preserved"] and not latest["validated"] and not latest["indicators"]
+    assert sync(db, http=site)["unchanged"] == 1
+
+
+@pytest.mark.parametrize("damage", ["missing", "changed"])
+def test_unreadable_legacy_history_stops_only_affected_dataset(tmp_path, damage):
+    db = tmp_path / "old.duckdb"
+    site = Portal(tmp_path)
+    site.files = {DAILY[0]: synthetic(1)}
+    [first] = sync(db, http=site)["rows"]
+    site.files[DAILY[0]] = synthetic(2)
+    sync(db, http=site)
+    state = legacy_inventory(db)
+    older = state.parent.parent / first["original"]["path"]
+    if damage == "missing":
+        older.unlink()
+    else:
+        older.write_bytes(synthetic(9)[0])
+    site.files = {DAILY[0]: synthetic(3), DAILY[1]: synthetic(1, methods=("POST",))}
+    result = sync(db, http=site)
+    assert result["failed"] == result["changed"] == 1
+    bad, good = result["rows"]
+    assert first["original"]["sha256"] in bad["reason"]
+    assert len(bad["editions"]) == 2 and good["version"] == 1
+
+
+def test_confirmed_absences_not_invented_or_reparsed(tmp_path, monkeypatch):
+    db = tmp_path / "old.duckdb"
+    site = Portal(tmp_path)
+    stream = BytesIO()
+    with ZipFile(stream, "w") as archive:
+        archive.writestr("LEIA-ME.txt", "Mês de referência 2026-10\n")
+    site.files = {DAILY[0]: (stream.getvalue(), '"old"')}
+    sync(db, http=site)
+    path = legacy_inventory(db)
+    state = json.loads(path.read_text(encoding="utf-8"))
+    [row] = state["rows"].values()
+    for record in [row["original"], *row["editions"].values()]:
+        record.pop("unreported", None)
+        record["collected"] = None
+    path.write_text(json.dumps(state), encoding="utf-8")
+    [saved] = sync(db, http=site)["rows"]
+    assert saved["version"] is saved["dados_ate"] is saved["original"]["collected"] is None
+    assert saved["methodology"]["partial"] is None
+
+    def unexpected_read(*args):
+        pytest.fail("LEIA-ME já conferido")
+
+    monkeypatch.setattr("flowwatch.collection._archive_metadata", unexpected_read)
+    assert sync(db, http=site)["unchanged"] == 1
+
+
+def test_conflicting_legacy_hashes_block_only_that_history(tmp_path):
+    db = tmp_path / "old.duckdb"
+    site = Portal(tmp_path)
+    site.files = {DAILY[0]: synthetic(1)}
+    sync(db, http=site)
+    path = legacy_inventory(db)
+    state = json.loads(path.read_text(encoding="utf-8"))
+    [row] = state["rows"].values()
+    other, _ = synthetic(1, day=29)
+    digest = hashlib.sha256(other).hexdigest()
+    other_path = path.parent / "originais" / f"{digest}.zip"
+    other_path.write_bytes(other)
+    row["editions"][digest] = dict(
+        row["original"],
+        sha256=digest,
+        path=other_path.relative_to(path.parent.parent).as_posix(),
+        dictionary_sha256=None,
+    )
+    path.write_text(json.dumps(state), encoding="utf-8")
+    site.files[DAILY[0]] = synthetic(2)
+    site.requests.clear()
+    [failed] = sync(db, http=site)["rows"]
+    assert failed["status"] == "failed" and "Conflito no histórico da v1" in failed["reason"]
+    assert not site.requests and len(failed["editions"]) == 2
+    assert other_path.read_bytes() == other
+
+
 @pytest.mark.parametrize("name", DAILY + SCORES)
 def test_service_original_history_and_windows(tmp_path, name):
     db = tmp_path / "editions.duckdb"

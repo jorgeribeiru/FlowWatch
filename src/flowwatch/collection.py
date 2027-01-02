@@ -419,7 +419,37 @@ def _publish(path, db, item, digest, history, *, recovery=None):
             ).fetchone()
         return dict(**base, version=version, dados_ate=until, path=bronze, collected=collected)
 
-    # Conjuntos sem contrato analítico ainda ficam apenas no arquivo de originais.
+    metadata = _archive_metadata(path, item)
+    number = metadata["version"]
+    known = history.get(number)
+    if known and known["sha256"] != digest:
+        raise ValueError(f"Conteúdo alterado sem mudança de versão (v{number})")
+    relative = f"coleta/originais/{digest}.zip"
+    dest = _store(db) / relative
+    dest.parent.mkdir(parents=True, exist_ok=True)
+    if dest.exists() and _hash(dest) != digest:
+        raise ValueError("Original local divergente")
+    path.replace(dest)
+    return dict(
+        **base,
+        path=relative,
+        **metadata,
+        collected=known.get("collected") if known else _now()[:10],
+    )
+
+
+_ARCHIVE_FIELDS = (
+    "version",
+    "dados_ate",
+    "gerado_em",
+    "apurado_em",
+    "reference_month",
+    "dictionary_sha256",
+)
+
+
+def _archive_metadata(path, item):
+    """Inspecionar um ZIP sem contrato analítico, sem movê-lo nem reservar a versão."""
     with zipfile.ZipFile(path) as archive:
         check_archive_limits(archive)
         if len(set(archive.namelist())) != len(archive.infolist()):
@@ -454,28 +484,48 @@ def _publish(path, db, item, digest, history, *, recovery=None):
             except ValueError:
                 continue
             dates[field] = stamp[1]
-    number = int(version[1]) if version else None
-    known = history.get(number)
-    if known and known["sha256"] != digest:
-        raise ValueError(f"Conteúdo alterado sem mudança de versão (v{number})")
     if item["dataset"] in VERSIONED and until:
         date.fromisoformat(until[1])
-    relative = f"coleta/originais/{digest}.zip"
-    dest = _store(db) / relative
-    dest.parent.mkdir(parents=True, exist_ok=True)
-    if dest.exists() and _hash(dest) != digest:
-        raise ValueError("Original local divergente")
-    path.replace(dest)
-    return dict(
-        **base,
-        path=relative,
-        version=number,
+    metadata = dict(
+        version=int(version[1]) if version else None,
         reference_month=references[0] if references else None,
         dados_ate=until[1] if until else None,
         dictionary_sha256=dictionary_hash,
         **dates,
-        collected=known.get("collected") if known else _now()[:10],
     )
+    # Distinguir ausência conferida de metadados ainda não lidos pelo coletor antigo.
+    metadata["unreported"] = [k for k in _ARCHIVE_FIELDS if metadata.get(k) is None]
+    return metadata
+
+
+def _reconcile_metadata(db, row):
+    """Completar apenas o histórico legado durante a sincronização com bloqueio."""
+    if row["dataset"] not in VERSIONED:
+        return
+    checked = {}
+    updates = []
+    for edition in [*row.get("editions", {}).values(), row.get("original")]:
+        if not edition or not any(
+            edition.get(k) is None and k not in edition.get("unreported", ())
+            for k in _ARCHIVE_FIELDS
+        ):
+            continue
+        digest = edition["sha256"]
+        path = _store(db) / edition["path"]
+        try:
+            if (digest, path) not in checked:
+                if _hash(path) != digest:
+                    raise ValueError("SHA-256 divergente")
+                checked[digest, path] = _archive_metadata(path, row)
+            metadata = checked[digest, path]
+            for field in _ARCHIVE_FIELDS:
+                if edition.get(field) is not None and edition[field] != metadata.get(field):
+                    raise ValueError(f"Campo divergente no inventário: {field}")
+            updates.append((edition, metadata))
+        except FAILURES as exc:
+            raise ValueError(f"Falha na conferência do original legado {digest}: {exc}") from exc
+    for edition, metadata in updates:
+        edition.update(metadata)
 
 
 def _history(row, published):
@@ -605,6 +655,7 @@ def sync(
                     last_attempt=_now(),
                 )
             try:
+                _reconcile_metadata(db, row)
                 history = _history(row, published.get(key, {}))
                 recovered = _recover(db, row, history)
                 output["recovered"] += int(recovered)
