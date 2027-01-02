@@ -18,7 +18,7 @@ from urllib.parse import urlsplit
 
 import duckdb
 
-from . import resilience
+from . import reporting, resilience
 from .analysis import _calendar
 from .full import (
     _hash,
@@ -35,7 +35,7 @@ from .transfer import Http
 
 DATASETS = {kind: name for name, kind in KINDS.items()}
 INSTITUTIONAL = {"chamadas-de-apis", "consentimentos"}
-VERSIONED = INSTITUTIONAL | resilience.RESILIENCE
+VERSIONED = INSTITUTIONAL | resilience.RESILIENCE | reporting.REPORTING.keys()
 RESERVE = 512 * 1024**2
 FAILURES = (
     OSError,
@@ -204,12 +204,16 @@ def coverage(db: Path, *, dataset=None, start=None, end=None):
             original["preserved"] = (_store(db) / original["path"]).is_file()
         if row["status"] == "preserved" and not preserved:
             row.update(status="failed", reason="Original local ausente")
-        if row["dataset"] in resilience.RESILIENCE:
-            row["methodology"] = resilience.methodology(row["dataset"], row["month"], until)
+        name = row["dataset"]
+        if name in resilience.RESILIENCE or name in reporting.REPORTING:
+            family = reporting if name in reporting.REPORTING else resilience
+            row["methodology"] = family.methodology(name, row["month"], until)
             inconclusive = state.get("catalog_unreadable") or row["month"] in state.get(
                 "inconclusive_months", []
             )
             row["next_step"] = resilience.next_step(row, inconclusive)
+            if name in reporting.REPORTING:
+                row["next_step"] += " " + reporting.REPORTING[name]
         result.append(
             {
                 **row,
@@ -495,6 +499,8 @@ def _archive_metadata(path, item):
     )
     # Distinguir ausência conferida de metadados ainda não lidos pelo coletor antigo.
     metadata["unreported"] = [k for k in _ARCHIVE_FIELDS if metadata.get(k) is None]
+    if item["dataset"] in reporting.REPORTING:
+        metadata["version_checked"] = True
     return metadata
 
 
@@ -505,7 +511,11 @@ def _reconcile_metadata(db, row):
     checked = {}
     updates = []
     for edition in [*row.get("editions", {}).values(), row.get("original")]:
-        if not edition or not any(
+        if not edition:
+            continue
+        # Antes desta família até inventários completos podiam conter datas inválidas.
+        legacy = row["dataset"] in reporting.REPORTING and not edition.get("version_checked")
+        if not legacy and not any(
             edition.get(k) is None and k not in edition.get("unreported", ())
             for k in _ARCHIVE_FIELDS
         ):
