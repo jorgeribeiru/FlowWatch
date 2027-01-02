@@ -12,6 +12,7 @@ from flowwatch.api import create_app
 from flowwatch.cli import main
 from flowwatch.collection import coverage, sync
 from flowwatch.portal import HOME
+from flowwatch.reporting import obligation_rate, participation_rate, pcm_context
 
 NAMES = ["mqd", "reporte-diario", "reporte-nota"]
 
@@ -120,3 +121,60 @@ def test_first_version_check_also_reads_complete_inactive_history(tmp_path, monk
         assert migrated["version"] == 3 and not result["failed"]
         assert all(e["version_checked"] for e in migrated["editions"].values())
         assert migrated["editions"][digest]["collected"] == old["original"]["collected"]
+
+
+def test_pcm_deadlines_and_monthly_context_are_independent_of_route():
+    early = [(9, 1, 10), (83, 2, 90)]
+    week = [(9, 1, 10), (86, 3, 90)]
+    monthly = {
+        "next_day_08": participation_rate(early, "next_day_08"),
+        "seven_days": participation_rate(week, "seven_days"),
+    }
+    for result, count in zip(monthly.values(), [95, 99], strict=True):
+        assert result == dict(
+            numerator=count, denominator=100, rate=count / 100, meets_minimum=True
+        )
+    rates = {key: result["rate"] for key, result in monthly.items()}
+    official = dict(score="6.990", status="recebido")
+    context = pcm_context(**official, monthly_rates=rates)
+    assert context["calculated_compliance"] is True
+    assert participation_rate(early[1:], "next_day_08")["rate"] == 85 / 90
+    assert not participation_rate(week[1:], "seven_days")["meets_minimum"]
+    assert context["published_score"] == "6.990" and context["published_status"] == "recebido"
+    missing = pcm_context(**official, monthly_rates={"seven_days": 0.99})
+    assert missing["missing_rates"] == ["next_day_08"] and missing["calculated_compliance"] is None
+    assert missing["published_status"] == "recebido"
+    rates["next_day_08"] = 0.9499
+    assert pcm_context(**official, monthly_rates=rates)["calculated_compliance"] is False
+
+
+@pytest.mark.parametrize("groups", [[], [(0, 0, 0)], [(1, 0, None)], [(1, 0, 1), (1, None, 2)]])
+def test_undefined_pcm_is_not_zero(groups):
+    result = participation_rate(groups, "next_day_08")
+    assert result["rate"] is result["meets_minimum"] is None
+    assert participation_rate([(0, 0, 1)], "seven_days")["rate"] == 0
+
+
+@pytest.mark.parametrize("counts", [(-1, 1, 10), (1, 2, 2), (None, 3, 2), (1.5, 0, 2)])
+def test_impossible_counts_are_not_pooled(counts):
+    with pytest.raises(ValueError):
+        participation_rate([(0, 0, 100), counts], "next_day_08")
+
+
+def test_mqd_counts_one_obligation_per_day_and_family():
+    obligations = {(day, "a"): day != 20 for day in range(1, 21)}
+    obligations[1, "b"] = False
+    routes = {"/first": "a", "/second": "a"}
+    assert obligation_rate(obligations, families=list(routes.values())) == dict(
+        state="observed", numerator=19, denominator=20, rate=0.95, meets_minimum=True
+    )
+    assert obligation_rate(obligations)["meets_minimum"] is False
+    absent = obligation_rate(None)
+    assert absent["state"] == "missing_data" and absent["denominator"] is None
+    empty = obligation_rate({})
+    assert empty["state"] == "no_obligations" and empty["denominator"] == 0
+    assert empty["rate"] is absent["rate"] is None
+    zero = obligation_rate({(day, "a"): False for day in range(1, 21)})
+    assert zero["state"] == "observed" and zero["rate"] == 0 and not zero["meets_minimum"]
+    obligations[1, "a"] = None
+    assert obligation_rate(obligations)["rate"] is None
