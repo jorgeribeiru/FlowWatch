@@ -46,6 +46,12 @@ def _parser():
         sub.add_argument("--end", metavar="AAAA-MM")
         if name == "sync":
             sub.add_argument(
+                "--check-month",
+                action="append",
+                metavar="AAAA-MM",
+                help="Consultar também este mês no formulário oficial. Repita para vários meses",
+            )
+            sub.add_argument(
                 "--preview",
                 action="store_true",
                 help="Estimar bytes e espaço livre sem baixar os ZIPs",
@@ -126,7 +132,13 @@ def _execute(args):
         filters = dict(dataset=args.dataset, start=args.start, end=args.end)
         if args.command == "coverage":
             return coverage(args.db, **filters)
-        return sync(args.db, preview=args.preview, recheck_known=args.recheck_known, **filters)
+        return sync(
+            args.db,
+            preview=args.preview,
+            recheck_known=args.recheck_known,
+            check_months=args.check_month or (),
+            **filters,
+        )
     db = args.db or DATABASES[args.profile or "demo"]
     if args.command in {"demo", "load"}:
         if args.profile == "integral":

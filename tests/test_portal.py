@@ -1,3 +1,9 @@
+import json
+
+import pytest
+
+from flowwatch.cli import main
+from flowwatch.collection import coverage
 from flowwatch.portal import HOME, discover
 
 
@@ -48,3 +54,33 @@ def test_wrong_selected_month_is_not_substituted():
     report = discover(Site({HOME: page, HOME + "?mes=2026-12": page}))
     assert report["issues"] and report["inconclusive_months"] == ["2026-12"]
     assert [r["month"] for r in report["items"]] == ["2027-01"]
+
+
+def test_explicit_history_uses_form_even_outside_selector(tmp_path, monkeypatch, capsys):
+    current = (
+        '<select name="mes"><option value="2027-01" selected></option></select>'
+        '<li data-conjunto="mqd"></li>'
+    )
+    site = Site({HOME: current, HOME + "?mes=2026-11": current})
+    monkeypatch.setattr("flowwatch.collection.Http", lambda: site)
+    db = tmp_path / "history.duckdb"
+    args = ["sync", "--db", str(db), "--check-month", "2026-11", "--check-month", "2027-01"]
+    assert main([*args, "--preview"]) == 2
+    preview = json.loads(capsys.readouterr().out)
+    assert site.visits == list(site.pages)
+    assert preview["months"] == ["2027-01"] and not coverage(db)["issues"]
+    assert main(args) == 2
+    result = json.loads(capsys.readouterr().out)
+    for report in (preview, result, coverage(db, start="2026-11", end="2026-11")):
+        assert report["inconclusive_months"] == ["2026-11"] and not report["gaps"]
+        assert "devolveu 2027-01" in report["issues"][0]
+    assert [r["month"] for r in result["rows"]] == ["2027-01"]
+
+    site.pages[HOME + "?mes=2026-11"] = current.replace("2027-01", "2026-11")
+    site.pages[HOME + "?mes=2026-12"] = current.replace("2027-01", "2026-12")
+    assert main([*args, "--check-month", "2026-12"]) == 0
+    recovered = json.loads(capsys.readouterr().out)
+    assert not recovered["inconclusive_months"]
+    assert [r["month"] for r in recovered["rows"]] == ["2026-11", "2026-12", "2027-01"]
+    with pytest.raises(ValueError):
+        discover(site, check_months=["2026-99"])

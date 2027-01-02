@@ -325,8 +325,8 @@ def _selected(row, dataset, start, end):
     )
 
 
-def _plan(db, http, state, dataset, start, end, recheck_known):
-    found = discover(http)
+def _plan(db, http, state, dataset, start, end, recheck_known, check_months):
+    found = discover(http, check_months=check_months)
     for field in ("issues", "inconclusive_months", "catalog_unreadable"):
         state[field] = found[field]
     unknown = set(found["inconclusive_months"])
@@ -616,18 +616,26 @@ def _collect(db, http, item, row, part, output, history):
 
 
 def sync(
-    db: Path, *, preview=False, dataset=None, start=None, end=None, recheck_known=False, http=None
+    db: Path,
+    *,
+    preview=False,
+    dataset=None,
+    start=None,
+    end=None,
+    recheck_known=False,
+    check_months=(),
+    http=None,
 ):
     """Revalidar cada competência isoladamente. Uma falha não desfaz outro conjunto."""
     dataset = _validate(dataset, start, end)
     http = http or Http()
     if preview:
-        return _plan(db, http, _load(db), dataset, start, end, recheck_known)
+        return _plan(db, http, _load(db), dataset, start, end, recheck_known, check_months)
     folder = _store(db) / "coleta"
     with _lock(folder):
         published = {}
         state = _load(db, published=published)
-        plan = _plan(db, http, state, dataset, start, end, recheck_known)
+        plan = _plan(db, http, state, dataset, start, end, recheck_known, check_months)
         state.update(checked_at=_now())
         output = dict(
             files=plan["files"],

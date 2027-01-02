@@ -78,9 +78,13 @@ class _Listing(HTMLParser):
             self.context.pop()
 
 
-def discover(http):
-    """Somente competências anunciadas e href oficiais. Nunca gerar endereços de ZIP."""
+def discover(http, *, check_months=()):
+    """Consultar o seletor e meses explícitos. Nunca gerar endereços de ZIP."""
     pending = {""}
+    for month in check_months:
+        if not re.fullmatch(MONTH, month):
+            raise ValueError("Use competências AAAA-MM.")
+        pending.add(month)
     visited = set()
     entries = {}
     issues = []
@@ -107,6 +111,7 @@ def discover(http):
         month = page.selected or requested
         if month:
             visited.add(month)
+            pending.discard(month)
             inconclusive.add(month)
         months.update(page.months)
         pending.update(page.months - visited)
