@@ -22,6 +22,14 @@ A prévia consulta os cabeçalhos HTTP sem baixar os ZIPs. `files` inclui URLs c
 
 O cliente aceita apenas HTTPS no domínio oficial, inclusive após redirecionamento. Limites de 8 MiB por página, 8 GiB por download, timeout de 30 segundos por operação e três tentativas em falhas transitórias, com esperas de um e dois segundos. Um 404 encerra a tentativa daquele arquivo. Sem ETag forte, a execução pode baixar novamente os mesmos bytes para comparar SHA-256. Com ETag forte, uma resposta 304 permite reutilizar a edição conferida. Uma mudança de metadados provoca nova verificação de conteúdo.
 
+### Conferir competências fora do seletor
+
+Para repetir uma consulta histórica, use `sync --preview --check-month 2026-11` e depois `sync --check-month 2026-11` no mesmo banco. A opção é repetível e acrescenta competências ao formulário `mes`. Os filtros de conjunto e intervalo continuam delimitando as transferências. Somente links encontrados no portal e endereços registrados com `--recheck-known` entram na prévia.
+
+Uma resposta com outro mês gera código 2 e diagnóstico em `issues` e `inconclusive_months`, mesmo com zero falhas de transferência. O inventário local mantém as edições anteriores. Cada sincronização registra o diagnóstico da sua própria descoberta. Repita as opções históricas para reconferir esses meses. O campo `checked_at` data a conferência do catálogo. Uma página inconclusiva não cria tentativas fictícias de arquivo.
+
+Na primeira sincronização de `reporte-diario`, `reporte-nota` e `mqd`, o coletor confere também os originais legados com metadados completos, inclusive os inativos. Se houver erro, siga a [recuperação de histórico](#histórico-anterior-à-r11). Preserve o inventário anterior. A confirmação de versão não habilita a leitura de medidas. Consulte os [critérios por fonte](reporte-qualidade.md).
+
 ### Após falha ou interrupção
 
 1. Consulte `coverage`, o campo `reason` e o log. O retorno 2 indica falha parcial ou problema de descoberta. Verifique `issues`, `failed` e `pending` separadamente. Fontes sem publicação podem ficar pendentes mesmo com retorno 0.
@@ -35,7 +43,9 @@ Para comparar várias fontes, repita `--dataset` na CLI ou `dataset` em `GET /co
 
 Um conjunto ausente em uma competência do catálogo pode aparecer com `missing_file`. Um conjunto anunciado que ainda não tem link aparece como `unavailable`. Veja também `validated` e `preserved` para saber se há uma fonte local. Os estados `no_records` e `observed` pertencem à investigação de um par, depois que a fonte está disponível. Consulte o [contrato das chamadas e dos consentimentos](chamadas-consentimentos.md).
 
-**Consulta inconclusiva (R09).** Se o portal devolver outra competência, falhar ou apresentar uma página ilegível, consulte `issues` e `inconclusive_months`. Os meses afetados ficam fora das novas lacunas. Uma linha antiga ainda pode aparecer com a última situação conhecida. Confira `last_attempt` antes de interpretar `listed`. Se o próprio índice estiver ilegível, `catalog_unreadable` sinaliza que o intervalo de diagnóstico se limita ao acervo local. Repita a sincronização após a recuperação do portal. A prévia, sozinha, não atualiza o inventário.
+**Consulta inconclusiva (R09 e R13).** Se o portal devolver outra competência, falhar ou apresentar uma página ilegível, consulte `issues` e `inconclusive_months`. Os meses afetados ficam fora das novas lacunas. Uma linha antiga ainda pode aparecer com a última situação conhecida. Confira `last_attempt` antes de interpretar `listed`. A prévia, sozinha, não atualiza o inventário.
+
+Com `catalog_unreadable=true`, confira também `confirmed_months`. Por exemplo, se o índice falhar e apenas dezembro responder a `--check-month 2026-12`, o coletor ainda processa dezembro. Se o MQD aparecer sem link, essa pendência conta uma vez. As edições de outubro e novembro mantêm a última situação conhecida. A opção `--recheck-known` permite novas tentativas nos endereços registrados, mesmo com o índice indisponível. Uma tentativa efetiva atualiza o histórico. A CLI de sincronização mantém o código 2 pelo problema de descoberta. Repita a sincronização após a recuperação do portal e confira a atualização dos diagnósticos.
 
 No Windows, se a troca atômica do inventário for bloqueada temporariamente, o coletor repete a troca após 50, 150 e 300 ms. Se o bloqueio persistir, a execução termina com erro e a versão anterior permanece legível.
 

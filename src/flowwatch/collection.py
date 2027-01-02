@@ -18,7 +18,7 @@ from urllib.parse import urlsplit
 
 import duckdb
 
-from . import resilience
+from . import reporting, resilience
 from .analysis import _calendar
 from .full import (
     _hash,
@@ -35,7 +35,7 @@ from .transfer import Http
 
 DATASETS = {kind: name for name, kind in KINDS.items()}
 INSTITUTIONAL = {"chamadas-de-apis", "consentimentos"}
-VERSIONED = INSTITUTIONAL | resilience.RESILIENCE
+VERSIONED = INSTITUTIONAL | resilience.RESILIENCE | reporting.REPORTING.keys()
 RESERVE = 512 * 1024**2
 FAILURES = (
     OSError,
@@ -176,6 +176,12 @@ def _methodology(dataset, month, until):
     )
 
 
+def _inconclusive(state, month):
+    return month in state.get("inconclusive_months", ()) or (
+        state.get("catalog_unreadable", False) and month not in state.get("confirmed_months", ())
+    )
+
+
 def coverage(db: Path, *, dataset=None, start=None, end=None):
     """Fotografia da coleta e edição analítica efetivamente selecionada no DuckDB."""
     dataset = _validate(dataset, start, end)
@@ -204,12 +210,13 @@ def coverage(db: Path, *, dataset=None, start=None, end=None):
             original["preserved"] = (_store(db) / original["path"]).is_file()
         if row["status"] == "preserved" and not preserved:
             row.update(status="failed", reason="Original local ausente")
-        if row["dataset"] in resilience.RESILIENCE:
-            row["methodology"] = resilience.methodology(row["dataset"], row["month"], until)
-            inconclusive = state.get("catalog_unreadable") or row["month"] in state.get(
-                "inconclusive_months", []
-            )
-            row["next_step"] = resilience.next_step(row, inconclusive)
+        name = row["dataset"]
+        if name in resilience.RESILIENCE or name in reporting.REPORTING:
+            family = reporting if name in reporting.REPORTING else resilience
+            row["methodology"] = family.methodology(name, row["month"], until)
+            row["next_step"] = resilience.next_step(row, _inconclusive(state, row["month"]))
+            if name in reporting.REPORTING:
+                row["next_step"] += " " + reporting.REPORTING[name]
         result.append(
             {
                 **row,
@@ -245,6 +252,7 @@ def _diagnose(state, inventory, dataset, start, end):
     result = dict(
         issues=list(state["issues"]),
         gaps=[],
+        confirmed_months=state.get("confirmed_months", []),
         inconclusive_months=sorted(unknown),
         catalog_unreadable=state.get("catalog_unreadable", False),
     )
@@ -253,6 +261,7 @@ def _diagnose(state, inventory, dataset, start, end):
         result["requested"] = dict(dataset=requested, start=start, end=end)
     names = dataset or (state.get("catalog_datasets", []) if start or end else ())
     months = {name: set() for name in names}
+    missing = {}
     bounds = set()
     for row in inventory:
         month = row["month"]
@@ -262,6 +271,8 @@ def _diagnose(state, inventory, dataset, start, end):
         available = months.setdefault(row["dataset"], set())
         if not row.get("missing") or row.get("active") or row.get("original"):
             available.add(month)
+        elif month not in unknown:
+            missing.setdefault(row["dataset"], set()).add(month)
     first = start or min(bounds, default=None)
     last = end or max(bounds, default=None)
     if result["catalog_unreadable"]:
@@ -278,7 +289,17 @@ def _diagnose(state, inventory, dataset, start, end):
     if not months and (start or end):
         months[None] = set()
     for name, present in sorted(months.items()):
-        if not first or not last or first > last:
+        if result["catalog_unreadable"] and result["confirmed_months"]:
+            # Não estender o acervo até uma página histórica isolada. Ausências
+            # identificadas nas páginas lidas continuam registradas por conjunto.
+            ranges = []
+            for month in sorted(missing.get(name, ())):
+                if first <= month <= last:
+                    if ranges and _ordinal(ranges[-1][1]) + 1 == _ordinal(month):
+                        ranges[-1] = (ranges[-1][0], month)
+                    else:
+                        ranges.append((month, month))
+        elif not first or not last or first > last:
             ranges = [(start, end)]
         else:
             ranges = []
@@ -325,17 +346,19 @@ def _selected(row, dataset, start, end):
     )
 
 
-def _plan(db, http, state, dataset, start, end, recheck_known):
-    found = discover(http)
-    for field in ("issues", "inconclusive_months", "catalog_unreadable"):
+def _plan(db, http, state, dataset, start, end, recheck_known, check_months):
+    found = discover(http, check_months=check_months)
+    for field in ("issues", "confirmed_months", "inconclusive_months", "catalog_unreadable"):
         state[field] = found[field]
-    unknown = set(found["inconclusive_months"])
-    readable = set(found["months"]) - unknown
+    readable = set(found["confirmed_months"])
     items = {f"{r['month']}_{r['dataset']}": r for r in found.pop("items")}
     if items and not dataset:
-        state["catalog_datasets"] = sorted({r["dataset"] for r in items.values()})
+        names = {r["dataset"] for r in items.values()}
+        if state["catalog_unreadable"]:
+            names.update(state.get("catalog_datasets", []))
+        state["catalog_datasets"] = sorted(names)
     for key, old in state["rows"].items():
-        inconclusive = state["catalog_unreadable"] or old["month"] in unknown
+        inconclusive = _inconclusive(state, old["month"])
         item = items.setdefault(
             key,
             dict(
@@ -495,6 +518,8 @@ def _archive_metadata(path, item):
     )
     # Distinguir ausência conferida de metadados ainda não lidos pelo coletor antigo.
     metadata["unreported"] = [k for k in _ARCHIVE_FIELDS if metadata.get(k) is None]
+    if item["dataset"] in reporting.REPORTING:
+        metadata["version_checked"] = True
     return metadata
 
 
@@ -505,7 +530,11 @@ def _reconcile_metadata(db, row):
     checked = {}
     updates = []
     for edition in [*row.get("editions", {}).values(), row.get("original")]:
-        if not edition or not any(
+        if not edition:
+            continue
+        # Antes desta família até inventários completos podiam conter datas inválidas.
+        legacy = row["dataset"] in reporting.REPORTING and not edition.get("version_checked")
+        if not legacy and not any(
             edition.get(k) is None and k not in edition.get("unreported", ())
             for k in _ARCHIVE_FIELDS
         ):
@@ -616,18 +645,26 @@ def _collect(db, http, item, row, part, output, history):
 
 
 def sync(
-    db: Path, *, preview=False, dataset=None, start=None, end=None, recheck_known=False, http=None
+    db: Path,
+    *,
+    preview=False,
+    dataset=None,
+    start=None,
+    end=None,
+    recheck_known=False,
+    check_months=(),
+    http=None,
 ):
     """Revalidar cada competência isoladamente. Uma falha não desfaz outro conjunto."""
     dataset = _validate(dataset, start, end)
     http = http or Http()
     if preview:
-        return _plan(db, http, _load(db), dataset, start, end, recheck_known)
+        return _plan(db, http, _load(db), dataset, start, end, recheck_known, check_months)
     folder = _store(db) / "coleta"
     with _lock(folder):
         published = {}
         state = _load(db, published=published)
-        plan = _plan(db, http, state, dataset, start, end, recheck_known)
+        plan = _plan(db, http, state, dataset, start, end, recheck_known, check_months)
         state.update(checked_at=_now())
         output = dict(
             files=plan["files"],

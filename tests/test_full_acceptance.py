@@ -21,6 +21,7 @@ from flowwatch.cli import main
 from flowwatch.collection import coverage
 from flowwatch.contracts import Query
 from flowwatch.full import load_full
+from flowwatch.portal import HOME
 from flowwatch.report import markdown
 from flowwatch.service import investigate, verify
 
@@ -220,6 +221,59 @@ def test_daily_failures_against_original_csv(full_db, full_kit):
     assert peak["taxa_falhas"] == 16_060 / 62_960
     assert peak["participacao_dia"] == 16_060 / 16_796
     assert peak["peso_dia_no_mes"] == 16_796 / 82_952
+
+
+def test_pair_activity_does_not_supply_reporting_coverage(full_db):
+    period = dict(start="2026-11", end="2026-11")
+    with duckdb.connect(full_db, read_only=True) as con:
+        balances = query_catalog(con, "call-balance", period)
+        assert sum(r["validas"] for r in balances) == 58_427_130_501
+        assert sum(r["sem_par"] for r in balances) == 69_388_786
+    names = ["mqd", "reporte-diario", "reporte-nota"]
+    result = coverage(full_db, dataset=["chamadas-entre-instituicoes", *names], **period)
+    [calls] = result["rows"]
+    assert calls["validated"] and calls["indicators"] == ["volumes", "payment_calls"]
+    assert result["gaps"] == [dict(dataset=name, **period, status="missing_file") for name in names]
+    # Diagnóstico do kit isolado, sem consulta do catálogo remoto.
+    assert result["checked_at"] is None
+
+
+@pytest.mark.anyio
+async def test_partial_index_preserves_kit_without_new_attempt(
+    full_kit, tmp_path, monkeypatch, capsys
+):
+    class HistoricalOnly:
+        def page(self, url):
+            if url == HOME:
+                raise OSError("HTTP 503")
+            assert url == HOME + "?mes=2026-12"
+            return (
+                '<select name="mes"><option selected value="2026-12"></option></select>'
+                '<li data-conjunto="mqd"></li>'
+            )
+
+    db = tmp_path / "partial.duckdb"
+    load_full(full_kit, db, collected_at="2026-12-26")
+    before = coverage(db)
+    monkeypatch.setattr("flowwatch.collection.Http", HistoricalOnly)
+    args = ["sync", "--db", str(db), "--check-month", "2026-12"]
+    assert main([*args, "--preview"]) == 2
+    preview = json.loads(capsys.readouterr().out)
+    assert preview["catalog_unreadable"] and coverage(db) == before
+    assert main(args) == 2
+    result = json.loads(capsys.readouterr().out)
+    assert result["pending"] == 1 and result["files"] == result["failed"] == 0
+    assert result["rows"][:4] == before["rows"]
+    assert result["rows"][4]["dataset"] == "mqd"
+    saved = coverage(db)
+    assert saved["rows"] == result["rows"] and saved["catalog_unreadable"]
+    assert main(["coverage", "--db", str(db)]) == 0
+    assert json.loads(capsys.readouterr().out) == saved
+    async with httpx.AsyncClient(
+        transport=httpx.ASGITransport(app=create_app(db)), base_url="http://local"
+    ) as api:
+        assert (await api.get("/coverage")).json() == saved
+    assert verify(db)["rows"] == 5_101_906
 
 
 def test_directional_pairs_routes_and_partial_subset(full_db):

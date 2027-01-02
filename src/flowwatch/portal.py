@@ -78,14 +78,19 @@ class _Listing(HTMLParser):
             self.context.pop()
 
 
-def discover(http):
-    """Somente competências anunciadas e href oficiais. Nunca gerar endereços de ZIP."""
+def discover(http, *, check_months=()):
+    """Consultar o seletor e meses explícitos. Nunca gerar endereços de ZIP."""
     pending = {""}
+    for month in check_months:
+        if not re.fullmatch(MONTH, month):
+            raise ValueError("Use competências AAAA-MM.")
+        pending.add(month)
     visited = set()
     entries = {}
     issues = []
     months = set()
     inconclusive = set()
+    catalog_unreadable = True
     while pending:
         requested = min(pending)
         pending.remove(requested)
@@ -101,12 +106,20 @@ def discover(http):
             issues.append(f"{url}: {exc}")
             continue
         issues.extend(page.issues)
+        linked = {entry[2] for entry in page.entries if entry[2]}
+        if not requested:
+            # Uma página histórica válida não atesta a leitura do índice principal.
+            catalog_unreadable = not page.entries or not (page.months or linked)
+            if catalog_unreadable and page.entries:
+                issues.append(f"{HOME}: nenhuma competência identificada no índice")
         if requested and page.selected and requested != page.selected:
             issues.append(f"{url}: portal devolveu {page.selected}")
             continue
         month = page.selected or requested
         if month:
-            visited.add(month)
+            # Um seletor sem itens não substitui a consulta explícita do mesmo mês.
+            if page.entries or month not in pending:
+                visited.add(month)
             inconclusive.add(month)
         months.update(page.months)
         pending.update(page.months - visited)
@@ -114,7 +127,6 @@ def discover(http):
         if not page.entries:
             issues.append(f"{url}: catálogo vazio ou estrutura desconhecida ({month or 'índice'})")
             continue
-        linked = {entry[2] for entry in page.entries if entry[2]}
         if requested and not page.selected and requested not in linked:
             issues.append(f"{url}: não foi possível confirmar a competência solicitada")
             continue
@@ -144,7 +156,7 @@ def discover(http):
     if not entries and not issues:
         issues.append("Nenhuma competência identificada no catálogo")
     # O seletor anuncia meses antes de sabermos se a página deles é legível.
-    readable = months - inconclusive
+    readable = {month for _, month in entries} - inconclusive
     for dataset in sorted({d for d, _ in entries}):
         for month in readable:
             entries.setdefault(
@@ -161,8 +173,9 @@ def discover(http):
     return dict(
         catalog=HOME,
         months=sorted(months),
+        confirmed_months=sorted(readable),
         inconclusive_months=sorted(inconclusive),
-        catalog_unreadable=not months,
+        catalog_unreadable=catalog_unreadable,
         issues=issues,
         items=[entries[key] for key in sorted(entries)],
     )
