@@ -15,6 +15,7 @@ import duckdb
 
 from .analysis import PAYMENT_PAIRS_SQL
 from .ingest import KINDS, sources
+from .network import network_totals
 from .profiles import ensure_profile, profile
 
 _ORIGIN = "https://dados.openfinancebrasil.org.br/arquivos/"
@@ -409,6 +410,16 @@ def load_full(root: Path, db: Path, *, collected_at: str | None = None) -> list[
                     else:
                         src.rename(dest)
                 active = sources(con)
+                # Os dicionários já foram conferidos contra os originais desta transação.
+                for source in active:
+                    if source["kind"] != "chamadas":
+                        continue
+                    text = (store / source["dicionario"]).read_text(encoding="utf-8-sig")
+                    for base, values in network_totals(text).items():
+                        con.execute(
+                            "INSERT OR IGNORE INTO referencias_rede VALUES (?, ?, ?, ?, ?, ?, ?)",
+                            [source["mes"], source["versao"], source["sha256"], base, *values],
+                        )
                 # Incluir partições legadas na primeira carga após a atualização.
                 for kind, month, version, digest, parquet in con.sql("""
                     SELECT kind, mes, versao, sha256, parquet FROM fontes_ativas

@@ -139,6 +139,38 @@ def test_full_inventory_and_valid_calls(full_db, full_kit):
     assert sum(r["falhas"] for r in volumes) == 299_708_899
 
 
+def test_network_and_each_identified_role_reconcile_independently(full_db, full_kit):
+    expected = {
+        (r["mes"], r["grupo"]): int(r["chamadas_validas"])
+        for r in control(full_kit, "grupos.csv")
+        if r["conjunto"] == "chamadas"
+    }
+    with duckdb.connect(full_db, read_only=True) as con:
+        rows = query_catalog(con, "call-balance", {})
+        assert len(rows) == 8 and all(r["status"] == "confere" for r in rows)
+        assert {(r["mes"], r["base"]): r["validas"] for r in rows} == expected
+        for resource in ("pair-clients", "pair-servers"):
+            totals = Counter()
+            for row in query_catalog(con, resource, {}):
+                assert row["instituicao_id"] and row["contrapartes"] > 0
+                assert "sem_par" not in row and "validas_rede" not in row
+                totals[row["mes"], row["base"]] += row["validas"]
+            assert totals == expected
+        # Totais de rede lidos independentemente nas duas tabelas dos LEIA-ME.
+        for month, network, delta in [
+            ("2026-10", 59_537_744_256, 78_744_755),
+            ("2026-11", 58_496_519_287, 69_388_786),
+        ]:
+            selected = [r for r in rows if r["mes"] == month]
+            assert sum(r["validas_rede"] for r in selected) == network
+            assert sum(r["sem_par"] for r in selected) == delta
+            assert all(r["validas"] + r["sem_par"] == r["validas_rede"] for r in selected)
+        assert [r["sem_par"] for r in query_catalog(con, "call-balance", {"base": PAYMENTS})] == [
+            5_846_912,
+            6_329_980,
+        ]
+
+
 def test_directional_pairs_routes_and_partial_subset(full_db):
     with duckdb.connect(full_db, read_only=True) as con:
         totals = con.execute(
@@ -363,6 +395,9 @@ async def test_full_cli_and_api(full_db, tmp_path, capsys):
     async with httpx.AsyncClient(transport=transport, base_url="http://local") as api:
         for resource, params in [
             ("coverage", {}),
+            ("call-balance", {}),
+            ("pair-clients", dict(base=PAYMENTS, client=BTG)),
+            ("pair-servers", dict(base=PAYMENTS, server=NU)),
             ("reconciliation", dict(start="2026-11", end="2026-11")),
         ]:
             flags = [s for k, v in params.items() for s in ("--" + k, v)]

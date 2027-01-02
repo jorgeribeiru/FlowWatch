@@ -92,6 +92,9 @@ async def test_catalog_interfaces(local_case, capsys):
     args = ["--db", str(db), *(s for k, v in params.items() for s in ("--" + k, v))]
     async with client(db) as api:
         for resource in RESOURCES:
+            if resource == "call-balance":
+                assert (await api.get("/catalog/call-balance", params=params)).status_code == 422
+                continue
             assert main(["catalog", resource, *args]) == 0
             cli = json.loads(capsys.readouterr().out)
             response = await api.get("/catalog/" + resource, params=params)

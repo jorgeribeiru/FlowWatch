@@ -21,7 +21,16 @@ FINISH = "2026-10,pagamento,001,,002,,12,10,Fim,SERVER,PAYMENTS,0"
 
 
 def package(
-    root, rows, *, version=1, kind=CALLS, count=None, header=None, extra=False, wrong_type=False
+    root,
+    rows,
+    *,
+    version=1,
+    kind=CALLS,
+    count=None,
+    header=None,
+    extra=False,
+    wrong_type=False,
+    summary="",
 ):
     folder = root / "originais"
     folder.mkdir(parents=True, exist_ok=True)
@@ -32,7 +41,9 @@ def package(
     if wrong_type:
         types["data"] = "texto"
     fields = "\n".join(f"{c}  {types.get(c, 'texto')}  descrição" for c in HEADER[kind].split(","))
-    dictionary = f"""Mês de referência 2026-10
+    dictionary = (
+        summary
+        + f"""Mês de referência 2026-10
 Dados até 2026-10-31
 Versão do arquivo {version}
 Arquivo gerado em 2026-11-03T13:00:00Z
@@ -41,6 +52,7 @@ Apuração do mês 2026-11-02T00:00:00Z
 {fields}
 Linhas {count}
 """
+    )
     with ZipFile(path, "w") as archive:
         archive.writestr("LEIA-ME.txt", dictionary)
         archive.writestr(path.stem + ".csv", data)
